@@ -72,7 +72,7 @@ interface TabBarHandlers {
   // search was opened from.
   onSearchClose: () => void;
   // A different Xtream account was chosen in the avatar dropdown.
-  onSelectAccount: (accountId: string) => void;
+  onSelectAccount?: (accountId: string) => void;
   // The avatar dropdown opened; overlays above the tab bar must give way.
   onAccountMenuOpen: () => void;
   // The avatar dropdown closed (picked, dismissed, or toggled).
@@ -168,9 +168,10 @@ export class TabBar {
     if (this._shown) this.render();
   }
 
-  setSections(hasXtream: boolean): void {
+  setSections(hasXtream: boolean, hasAnimeVerse = false): void {
     this.hasXtream = hasXtream;
-    this.sections = hasXtream ? FULL_SECTIONS : LITE_SECTIONS;
+    this.sections = hasXtream ? FULL_SECTIONS : hasAnimeVerse
+      ? SECTIONS.filter(s => s.id !== 'movies') : LITE_SECTIONS;
     if (!this.sections.some((s) => s.id === this.active)) this.active = 'live';
     this.focusIndex = Math.max(0, this.sections.findIndex((s) => s.id === this.active));
     if (this._shown) this.render();
@@ -533,7 +534,7 @@ export class TabBar {
     if (!this.el) return;
     morph(this.el, html`
       <div class="tab-bar-inner" data-nav-container>
-        <span class="tab-bar-title">${CONFIG.APP_NAME}</span>
+        <span class="tab-bar-title"><span class="tab-bar-brand-mark" aria-hidden="true"></span>${CONFIG.APP_NAME}</span>
         ${this.sections.filter((s) => s.id !== 'search').map((s) => {
           const activeCls = s.id === this.active ? 'active' : '';
           return html`
@@ -641,7 +642,7 @@ export class TabBar {
     if (!slot) return;
     if (!this.switcher) {
       this.switcher = new AccountSwitcher(slot, {
-        onSelect: (id) => this.handlers.onSelectAccount(id),
+        onSelect: (id) => this.handlers.onSelectAccount?.(id),
         onMenuOpen: (mode) => {
           log.debug('Account menu opened', 'event=account.menu.opened', `mode=${mode}`);
           // A pointer click opens the menu without routing through the bar:

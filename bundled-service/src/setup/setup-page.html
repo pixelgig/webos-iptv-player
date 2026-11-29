@@ -699,30 +699,6 @@
         </form>
       </details>
 
-      <details class="config-group">
-        <summary><span class="config-type">XC</span><span data-message="xtreamAccount">Xtream account</span></summary>
-        <form class="config-fields" data-action="xtream">
-          <label class="config-field">
-            <span data-message="serverUrl">Server URL</span>
-            <input class="config-input" name="serverUrl" type="url"
-              placeholder="https://example.com" required>
-          </label>
-          <div class="config-row">
-            <label class="config-field">
-              <span data-message="username">Username</span>
-              <input class="config-input" name="username" type="text"
-                autocomplete="username" required>
-            </label>
-            <label class="config-field">
-              <span data-message="password">Password</span>
-              <input class="config-input" name="password" type="password"
-                autocomplete="current-password" required>
-            </label>
-          </div>
-          <button class="config-save" type="submit" data-message="addAccount">Add account</button>
-          <p class="config-status" aria-live="polite"></p>
-        </form>
-      </details>
 
       <details class="config-group">
         <summary><span class="config-type">EPG</span><span data-message="programGuideSources">Manual XMLTV sources</span></summary>
@@ -737,89 +713,6 @@
         </form>
       </details>
 
-      <details class="config-group">
-        <summary><span class="config-type">SUB</span><span data-message="onlineSubtitles">Online subtitles</span></summary>
-        <form class="config-fields" data-action="online-subtitles">
-          <label class="config-field">
-            <span data-message="preferredSubtitle">Preferred subtitle language</span>
-            <select class="config-input" name="preferredLanguage">
-              <option value="" data-message="anyLanguage">Any language</option>
-              <option value="en">English</option>
-              <option value="zh-CN">简体中文</option>
-              <option value="zh-TW">繁體中文</option>
-              <option value="es">Español</option>
-              <option value="fr">Français</option>
-              <option value="de">Deutsch</option>
-              <option value="pt">Português</option>
-              <option value="ru">Русский</option>
-              <option value="ja">日本語</option>
-              <option value="ko">한국어</option>
-            </select>
-          </label>
-          <div class="config-provider-status" id="subtitle-state"></div>
-          <label class="config-field">
-            <span>SubDL.com <span data-message="apiKey">API key</span></span>
-            <input class="config-input" name="subdlApiKey" type="password"
-              autocomplete="off">
-          </label>
-          <label class="config-field">
-            <span>Assrt.net <span data-message="assrtToken">Token</span></span>
-            <input class="config-input" name="assrtApiKey" type="password"
-              autocomplete="off">
-          </label>
-          <div class="config-row opensubtitles-row">
-            <label class="config-field">
-              <span>OpenSubtitles.com <span data-message="apiKey">API key</span></span>
-              <input class="config-input" name="opensubtitlesApiKey" type="password"
-                autocomplete="off">
-            </label>
-            <label class="config-field">
-              <span data-message="username">Username</span>
-              <input class="config-input" name="opensubtitlesUsername" type="text"
-                autocomplete="off">
-            </label>
-          </div>
-          <label class="config-field">
-            <span data-message="password">Password</span>
-            <input class="config-input" name="opensubtitlesPassword" type="password"
-              autocomplete="off">
-          </label>
-          <button class="config-save" type="submit"
-            data-message="saveSubtitleSettings">Save subtitle settings</button>
-          <p class="config-status" aria-live="polite"></p>
-        </form>
-      </details>
-      <details class="config-group">
-        <summary><span class="config-type">AI</span><span data-message="aiFeatures">AI Features</span></summary>
-        <form class="config-fields" data-action="ai">
-          <label class="config-field">
-            <span data-message="serverUrl">Server URL</span>
-            <input class="config-input" name="baseUrl" type="text" inputmode="url"
-              autocapitalize="off" spellcheck="false" autocomplete="off"
-              placeholder="http://192.168.1.10:8080/v1">
-          </label>
-          <div class="config-provider-status" data-message="aiServerHint">Works with any OpenAI-compatible server, such as an online AI service or a local model on your home network.</div>
-          <div class="config-row">
-            <label class="config-field">
-              <span data-message="apiKey">API key</span>
-              <input class="config-input" name="aiApiKey" type="password" autocomplete="off">
-            </label>
-            <label class="config-field">
-              <span data-message="aiModel">Model</span>
-              <input class="config-input" name="aiModel" type="text" autocomplete="off">
-            </label>
-          </div>
-          <label class="config-field">
-            <span data-message="aiExtraHeaders">Extra HTTP headers</span>
-            <input class="config-input" name="aiExtraHeaders" type="password" autocomplete="off"
-              placeholder="api-key: value">
-          </label>
-          <div class="config-provider-status" data-message="aiIntro">Optional features powered by an AI model you choose, such as AI search and translation. After saving, turn on “Use AI features” in the TV’s settings, which also explain what each feature sends.</div>
-          <button class="config-save" type="submit"
-            data-message="saveAiSettings">Save AI settings</button>
-          <p class="config-status" aria-live="polite"></p>
-        </form>
-      </details>
     </div>
     <div class="upload-heading" data-message="uploadM3uFiles">Upload M3U files</div>
     <label class="drop" id="drop">
@@ -2322,17 +2215,8 @@
         "URL", item.name, item.url, item.id, item.enabled !== false));
       count += 1;
     });
-    (state.xtreamAccounts || []).forEach(function (item) {
-      configuredList.appendChild(configuredItem(
-        "XC", item.name, item.serverUrl + " · " + item.username,
-        item.id, item.enabled !== false));
-      count += 1;
-    });
     epgPlaylists = [];
     (state.playlists || []).forEach(function (item) {
-      epgPlaylists.push({ id: item.id, name: item.name });
-    });
-    (state.xtreamAccounts || []).forEach(function (item) {
       epgPlaylists.push({ id: item.id, name: item.name });
     });
     (state.uploadedPlaylists || []).forEach(function (item) {
@@ -2351,8 +2235,6 @@
       uploadedSources[item.uploadId] = item;
     });
     refresh();
-    renderSubtitleState(state.onlineSubtitles || {});
-    renderAiState(state.ai || {});
     if (count === 0) {
       var empty = document.createElement("div");
       empty.className = "configured-empty";
@@ -2483,34 +2365,6 @@
     renderEpgSources();
     var inputs = epgSourceList.querySelectorAll(".epg-url-input");
     inputs[inputs.length - 1].focus();
-  });
-  aiForm.elements.baseUrl.addEventListener("input", guardAiSecrets);
-  [subtitleForm, aiForm].forEach(function (secretForm) {
-    secretForm.addEventListener("input", function (event) {
-      event.target.dataset.dirty = "true";
-    });
-    secretForm.addEventListener("change", function (event) {
-      event.target.dataset.dirty = "true";
-    });
-    secretForm.addEventListener("focusin", function (event) {
-      if (event.target.value === "********" && event.target.select) event.target.select();
-    });
-    secretForm.addEventListener("keydown", function (event) {
-      if (event.target.value === "********" &&
-          (event.key === "Backspace" || event.key === "Delete")) {
-        event.preventDefault();
-        event.target.value = "";
-        event.target.dataset.dirty = "true";
-      }
-    });
-    secretForm.addEventListener("beforeinput", function (event) {
-      if (event.target.value === "********" &&
-          event.inputType && event.inputType.indexOf("delete") === 0) {
-        event.preventDefault();
-        event.target.value = "";
-        event.target.dataset.dirty = "true";
-      }
-    });
   });
 
   // Drag-over highlight + drop handling. We listen on the whole document for

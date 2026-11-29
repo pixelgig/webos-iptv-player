@@ -162,7 +162,7 @@ export const PT_BR_MESSAGES = {
   'catalog.playFromStart': 'Assistir do início',
   'catalog.watchTrailer': 'Assistir ao trailer',
   'catalog.trailerPromptTitle': 'Assistir no YouTube?',
-  'catalog.trailerPromptMessage': 'O trailer é reproduzido no app do YouTube. Para voltar depois, abra o webOS IPTV Player novamente pela tela inicial.',
+  'catalog.trailerPromptMessage': 'O trailer é reproduzido no app do YouTube. Para voltar depois, abra o Bankai novamente pela tela inicial.',
   'catalog.openYoutube': 'Abrir YouTube',
   'catalog.trailerFailed': 'Não foi possível abrir o YouTube.',
   'catalog.addWatchlist': 'Adicionar à Minha lista',

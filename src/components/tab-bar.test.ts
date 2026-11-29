@@ -12,7 +12,7 @@ let onEnter: Mock<Handlers['onEnter']>;
 let onSearchQuery: Mock<Handlers['onSearchQuery']>;
 let onSearchLeave: Mock<Handlers['onSearchLeave']>;
 let onSearchClose: Mock<Handlers['onSearchClose']>;
-let onSelectAccount: Mock<Handlers['onSelectAccount']>;
+let onSelectAccount: Mock<NonNullable<Handlers['onSelectAccount']>>;
 let onAccountMenuOpen: Mock<Handlers['onAccountMenuOpen']>;
 let onAccountMenuClose: Mock<Handlers['onAccountMenuClose']>;
 let onLockNow: Mock<Handlers['onLockNow']>;
@@ -26,7 +26,7 @@ beforeEach(() => {
   onSearchQuery = vi.fn<Handlers['onSearchQuery']>();
   onSearchLeave = vi.fn<Handlers['onSearchLeave']>(() => true);
   onSearchClose = vi.fn<Handlers['onSearchClose']>();
-  onSelectAccount = vi.fn<Handlers['onSelectAccount']>();
+  onSelectAccount = vi.fn<NonNullable<Handlers['onSelectAccount']>>();
   onAccountMenuOpen = vi.fn<Handlers['onAccountMenuOpen']>();
   onAccountMenuClose = vi.fn<Handlers['onAccountMenuClose']>();
   onLockNow = vi.fn<Handlers['onLockNow']>();
@@ -53,7 +53,7 @@ const focusedLabel = () => {
 describe('TabBar', () => {
   it('renders the app title and the full section set for an Xtream account', () => {
     expect(bar.shown).toBe(true);
-    expect(document.querySelector('.tab-bar-title')?.textContent).toBe('webOS IPTV Player');
+    expect(document.querySelector('.tab-bar-title')?.textContent).toBe('Bankai');
     expect(items()).toEqual(['Live', 'Guide', 'Movies', 'Series', 'Settings', 'Search']);
     expect(focusedLabel()).toBe(null); // shown but not focused → no ring
     expect(document.body.classList.contains('tabbar-docked')).toBe(true);

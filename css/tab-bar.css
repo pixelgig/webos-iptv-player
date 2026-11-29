@@ -95,9 +95,11 @@ body.tabbar-docked #view-epg .epg-view {
 }
 
 .tab-bar-title {
-  font-size: 30px;
-  font-weight: 700;
-  color: var(--accent);
+  font-size: 29px;
+  font-weight: 900;
+  color: var(--text-primary);
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
   padding: 4px 2px;
   border-bottom: 3px solid transparent;
   margin-left: -24px;
@@ -106,6 +108,17 @@ body.tabbar-docked #view-epg .epg-view {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.tab-bar-brand-mark {
+  display: inline-block;
+  width: 9px;
+  height: 23px;
+  margin-right: 14px;
+  vertical-align: -2px;
+  background: #ff4759;
+  box-shadow: 6px 0 0 -2px #a71531;
+  transform: skew(-22deg);
 }
 
 .tab-bar-item {

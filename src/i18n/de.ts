@@ -162,7 +162,7 @@ export const DE_MESSAGES = {
   'catalog.playFromStart': 'Von Anfang an abspielen',
   'catalog.watchTrailer': 'Trailer ansehen',
   'catalog.trailerPromptTitle': 'Auf YouTube ansehen?',
-  'catalog.trailerPromptMessage': 'Der Trailer wird in der YouTube-App abgespielt. Um danach zurückzukehren, öffnen Sie webOS IPTV Player erneut über den Startbildschirm.',
+  'catalog.trailerPromptMessage': 'Der Trailer wird in der YouTube-App abgespielt. Um danach zurückzukehren, öffnen Sie Bankai erneut über den Startbildschirm.',
   'catalog.openYoutube': 'YouTube öffnen',
   'catalog.trailerFailed': 'YouTube konnte nicht geöffnet werden.',
   'catalog.addWatchlist': 'Zur Merkliste hinzufügen',

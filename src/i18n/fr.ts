@@ -162,7 +162,7 @@ export const FR_MESSAGES = {
   'catalog.playFromStart': 'Lire depuis le début',
   'catalog.watchTrailer': 'Voir la bande-annonce',
   'catalog.trailerPromptTitle': 'Regarder sur YouTube ?',
-  'catalog.trailerPromptMessage': 'La bande-annonce est lue dans l’application YouTube. Pour revenir ensuite, rouvrez webOS IPTV Player depuis l’écran d’accueil.',
+  'catalog.trailerPromptMessage': 'La bande-annonce est lue dans l’application YouTube. Pour revenir ensuite, rouvrez Bankai depuis l’écran d’accueil.',
   'catalog.openYoutube': 'Ouvrir YouTube',
   'catalog.trailerFailed': 'Impossible d’ouvrir YouTube.',
   'catalog.addWatchlist': 'Ajouter à Ma liste',

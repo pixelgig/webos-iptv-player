@@ -746,9 +746,10 @@ export const StorageService = {
   },
 
   getPlaylists(): PlaylistEntry[] {
-    return get<PlaylistEntry[]>('playlists', []);
+    return get<PlaylistEntry[]>('playlists', []).filter(playlist => playlist.source !== 'xtream');
   },
   setPlaylists(playlists: PlaylistEntry[]): boolean {
+    playlists = playlists.filter(playlist => playlist.source !== 'xtream');
     const previous = get<PlaylistEntry[]>('playlists', []);
     if (JSON.stringify(previous) === JSON.stringify(playlists)) return true;
     const stored = set('playlists', playlists);
@@ -1101,6 +1102,13 @@ export const StorageService = {
   },
   setLivePreview(val: boolean): void {
     set('live_preview', val);
+  },
+
+  getAnimeVerse(): boolean {
+    return get<unknown>('animeverse', false) === true;
+  },
+  setAnimeVerse(enabled: boolean): void {
+    set('animeverse', enabled);
   },
 
   getGuideLayout(): GuideLayout {

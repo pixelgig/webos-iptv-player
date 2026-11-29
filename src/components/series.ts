@@ -4,6 +4,10 @@ import { html, raw, Safe } from '../utils/dom';
 import { morph } from '../utils/morph';
 import { StorageService } from '../services/storage-service';
 import { loadSeriesCategories, loadSeries, loadSeriesInfo } from '../services/xtream-catalog';
+import { ANIMEVERSE, loadAnimeVerseInfo } from '../services/animeverse';
+import { ANIME_CATEGORIES, animeSeries, type AnimeSource } from '../services/anime-catalog';
+import { zenkaiSeriesInfo } from '../services/zenkai';
+import { dropdown } from './dropdown';
 import { xtreamEpisodeUrl, type XtreamCredentials } from '../utils/xtream-url';
 import { CatalogView, type CatalogHandlers, type CollectionKind, type CollectionEntry, type TranslationTarget } from './catalog-view';
 import { programDescription, programTitleLabel, programView, ProgramTranslation, type TranslationSource } from './program-translation';
@@ -41,6 +45,7 @@ export class Series extends CatalogView<SeriesCategory, SeriesItem> {
   protected itemCount(count: number): string { return tp('catalog.seriesCount', count); }
 
   private currentSeries: SeriesItem | null = null;
+  private animeSource: AnimeSource = 'all';
   private placeBeforePlay: ResumeEntry | null = null;
   private currentInfo: SeriesInfo | null = null;
   private selectedSeason = 0;
@@ -69,6 +74,8 @@ export class Series extends CatalogView<SeriesCategory, SeriesItem> {
     account: PlaylistEntry,
     signal: AbortSignal,
   ): Promise<SeriesCategory[]> {
+    if (account.id === ANIMEVERSE.id) return Promise.resolve(this.animeSource === 'animeverse'
+      ? ANIME_CATEGORIES.slice(0, 5) : ANIME_CATEGORIES);
     return loadSeriesCategories(account, signal);
   }
   protected loadItems(
@@ -76,12 +83,32 @@ export class Series extends CatalogView<SeriesCategory, SeriesItem> {
     categoryId: string,
     signal: AbortSignal,
   ): Promise<SeriesItem[]> {
+    if (account.id === ANIMEVERSE.id) return animeSeries(categoryId, signal, this.animeSource);
     return loadSeries(account, categoryId, signal);
   }
   protected itemId(s: SeriesItem): string { return s.seriesId; }
+  protected override compactBrowse(): boolean { return this.account?.id === ANIMEVERSE.id; }
+  protected override browseOptions(): Safe {
+    if (this.account?.id !== ANIMEVERSE.id) return html``;
+    return html`<div class="catalog-sort catalog-source" data-nav-container data-self-activate>
+      <span class="catalog-sort-label">${t('settings.sources')}</span>
+      ${dropdown('anime-source', [
+        { value: 'all', label: t('common.all') },
+        { value: 'animeverse', label: 'AnimeVerse' },
+        { value: 'zenkai', label: 'Zenkai' },
+      ], this.animeSource)}
+    </div>`;
+  }
+
+  protected override selectBrowseOption(value: string): void {
+    if (!this.account || (value !== 'all' && value !== 'animeverse' && value !== 'zenkai')
+      || value === this.animeSource) return;
+    this.animeSource = value;
+    void this.open(this.account);
+  }
   protected itemName(s: SeriesItem): string { return s.name; }
   protected itemPoster(s: SeriesItem): string { return s.poster; }
-  protected itemBackdrop(s: SeriesItem): string { return s.backdrop ?? ''; }
+  protected itemBackdrop(s: SeriesItem): string { return this.compactBrowse() ? '' : s.backdrop ?? ''; }
   protected itemCategoryId(s: SeriesItem): string { return s.categoryId; }
   protected withCategoryId(s: SeriesItem, categoryId: string): SeriesItem { return { ...s, categoryId }; }
   protected itemGenre(s: SeriesItem): string { return s.genre ?? ''; }
@@ -341,13 +368,16 @@ export class Series extends CatalogView<SeriesCategory, SeriesItem> {
     this.episodeVirtualizer.setScrollOffset(0);
     this.detailLoading = true;
     this.renderDetail();
+    let info: SeriesInfo | null = null;
     try {
-      this.currentInfo = await loadSeriesInfo(account, series.seriesId, signal);
+      if (series.seriesId.indexOf('zenkai:') === 0) info = await zenkaiSeriesInfo(series, signal);
+      else if (account.id === ANIMEVERSE.id) info = await loadAnimeVerseInfo(series.seriesId, signal);
+      else info = await loadSeriesInfo(account, series.seriesId, signal);
     } catch (err) {
       if (!this.requestFailed('Series detail load', err, signal)) return;
-      this.currentInfo = null;
     }
-    if (this.mode === 'detail' && this.currentSeries === series) {
+    if (!signal.aborted && this.mode === 'detail' && this.currentSeries === series) {
+      this.currentInfo = info;
       this.detailLoading = false;
       const resumed = this.seriesResume(series.seriesId);
       const resumedSeason = resumed ? this.findEpisode(resumed.itemId)?.season : undefined;
@@ -413,7 +443,7 @@ export class Series extends CatalogView<SeriesCategory, SeriesItem> {
   private episodePlayback(series: SeriesItem, ep: Episode): VodQueueItem {
     const a = this.account!;
     return {
-      url: xtreamEpisodeUrl(this.creds(), ep.id, ep.containerExtension || 'mp4'),
+      url: a.id === ANIMEVERSE.id ? '' : xtreamEpisodeUrl(this.creds(), ep.id, ep.containerExtension || 'mp4'),
       title: this.episodeLabel(series, ep),
       poster: ep.poster || series.poster,
       accountId: a.id,
@@ -501,7 +531,7 @@ export class Series extends CatalogView<SeriesCategory, SeriesItem> {
     const r = this.resume.find((e) => e.itemId === episodeId);
     if (!a || !r) return;
     this.playSeriesEpisode({
-      url: xtreamEpisodeUrl(this.creds(), r.itemId, r.ext || 'mp4'),
+      url: a.id === ANIMEVERSE.id ? '' : xtreamEpisodeUrl(this.creds(), r.itemId, r.ext || 'mp4'),
       title: r.name,
       poster: r.poster,
       accountId: a.id,

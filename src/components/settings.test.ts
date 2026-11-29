@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from 'vitest';
-import type { Channel, ChannelCycleMode, GuideLayout, ManualEpgSource, PlaylistEntry, TzMode, XtreamLiveCategorySnapshot } from '../types';
+import type { Channel, ChannelCycleMode, GuideLayout, ManualEpgSource, PlaylistEntry, TzMode } from '../types';
 import type { AnimationMode } from '../services/motion-service';
 import type { VideoQuality } from '../utils/video-quality';
 import type { XtreamAccountInfo, XtreamLiveCategory } from '../services/xtream-client';
 import type { ChannelHealthService, ChannelHealthSummary } from '../services/channel-health';
 import type { ServiceInfo } from '../services/setup-client';
 import type { CustomTheme } from '../config/custom-theme';
-import type { LlmCapabilities, LlmConfig } from '../services/llm/types';
+import type { LlmConfig } from '../services/llm/types';
 
 const {
   state,
@@ -41,6 +41,7 @@ const {
     manualEpgSources: [] as ManualEpgSource[],
     autoPlay: false,
     livePreview: false,
+    animeVerse: false,
     animationMode: 'reduced' as AnimationMode,
     theme: 'midnight' as string,
     customThemes: [] as CustomTheme[],
@@ -112,6 +113,7 @@ const {
       }))),
       getAutoPlay: vi.fn(() => state.autoPlay),
       getLivePreview: vi.fn(() => state.livePreview),
+      getAnimeVerse: vi.fn(() => state.animeVerse),
       getAnimationMode: vi.fn(() => state.animationMode),
       getTheme: vi.fn(() => state.theme),
       getCustomThemes: vi.fn(() => state.customThemes.map(theme => ({ ...theme }))),
@@ -155,6 +157,7 @@ const {
       }),
       setAutoPlay: vi.fn(),
       setLivePreview: vi.fn((value: boolean) => { state.livePreview = value; }),
+      setAnimeVerse: vi.fn((value: boolean) => { state.animeVerse = value; }),
       setAnimationMode: vi.fn((value: AnimationMode) => { state.animationMode = value; }),
       setTheme: vi.fn((id: string) => { state.theme = id; }),
       setOverlayStyle: vi.fn((s: string) => { state.overlayStyle = s; }),
@@ -280,18 +283,16 @@ vi.mock('../i18n', async (importOriginal) => {
   };
 });
 
-import { Settings, liveCategoriesButtonContent } from './settings';
+import { Settings } from './settings';
 import { setLocale } from '../i18n';
 import { PlaylistService } from '../services/playlist-service';
 import { EpgService } from '../services/epg-service';
 import { channelKey } from '../utils/channel';
-import { morph } from '../utils/morph';
 import { hide, show } from '../utils/dom';
 import { Focus } from '../navigation/focus-scope';
 import { CONFIG } from '../config';
 import { ParentalControlService } from '../services/parental-control';
-import { capabilitySignature, defaultLlmConfig } from '../services/llm/config';
-import { LlmError } from '../services/llm/client';
+import { defaultLlmConfig } from '../services/llm/config';
 import { ProgramGenres } from '../services/program-genres';
 import { scopeId } from '../test/scope-id';
 
@@ -307,6 +308,7 @@ beforeEach(() => {
   state.manualEpgSources = [];
   state.autoPlay = false;
   state.livePreview = false;
+  state.animeVerse = false;
   state.animationMode = 'reduced';
   state.theme = 'midnight';
   state.customThemes = [];
@@ -342,6 +344,25 @@ beforeEach(() => {
   Focus.setBase(() => settings.focusScope);
 });
 
+it('opts into AnimeVerse only after saving the source setting', () => {
+  settings.render();
+  expect(container.querySelector('#animeverse-source .active')?.getAttribute('data-value')).toBe('off');
+  click('#animeverse-source [data-value="on"]');
+  expect(state.animeVerse).toBe(false);
+  click('#save-settings');
+  expect(state.animeVerse).toBe(true);
+  expect(onSave).toHaveBeenLastCalledWith('reload');
+});
+
+it('offers AnimeVerse and playlist sources without credential fields', () => {
+  state.playlists = [{ id: 'x1', name: 'Legacy', url: 'http://host',
+    source: 'xtream', xtream: { username: 'u1', password: 'p1' } }];
+  settings.render();
+  expect(container.querySelector('#animeverse-source')).not.toBeNull();
+  expect(container.querySelector('#add-playlist')).not.toBeNull();
+  expect(container.querySelector('#add-xtream, .xtream-card, input[type="password"]')).toBeNull();
+});
+
 function click(selector: string): void {
   container.querySelector<HTMLElement>(selector)!
     .dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -360,8 +381,6 @@ describe('Settings.render', () => {
       'Program Guide',
       'Appearance',
       'Playback',
-      'Online Subtitles',
-      'AI Features',
       'Advanced',
       'Data Management',
     ]);
@@ -537,9 +556,9 @@ describe('Settings.render', () => {
     click('#add-playlist');
 
     const urlInputs = Array.from(container.querySelectorAll<HTMLInputElement>(
-      '.playlist-url, .xtream-url, .manual-epg-url'));
-    expect(urlInputs).toHaveLength(4);
-    expect(urlInputs.map(input => input.type)).toEqual(['url', 'url', 'url', 'url']);
+      '.playlist-url, .manual-epg-url'));
+    expect(urlInputs).toHaveLength(3);
+    expect(urlInputs.map(input => input.type)).toEqual(['url', 'url', 'url']);
     expect(container.querySelector<HTMLInputElement>('.playlist-name')!.type).toBe('text');
   });
 
@@ -653,27 +672,6 @@ describe('Settings.render', () => {
     )).map(option => option.textContent))
       .toEqual(['Off', '1 hour', '3 hours', '6 hours', '12 hours', '24 hours']);
     expect(container.querySelector('#xtream-catalog-refresh-interval')).toBeNull();
-  });
-
-  it('shows the Xtream catalog refresh interval only for an enabled account', () => {
-    state.playlists = [{
-      id: 'x1',
-      name: 'Account',
-      url: 'http://host',
-      source: 'xtream',
-      xtream: { username: 'u', password: 'p' },
-    }];
-
-    settings.render();
-
-    expect(container.querySelectorAll('#settings-advanced .settings-advanced-row'))
-      .toHaveLength(8);
-    expect(container.querySelector('#xtream-catalog-refresh-interval')
-      ?.getAttribute('data-value')).toBe('6');
-    expect(Array.from(container.querySelectorAll<HTMLElement>(
-      '#xtream-catalog-refresh-interval [data-dropdown-value]',
-    )).map(option => option.dataset.dropdownValue))
-      .toEqual(['1', '3', '6', '12', '24']);
   });
 
   it('persists and applies the selected animation mode', () => {
@@ -1153,9 +1151,10 @@ describe('Settings.render', () => {
   });
 
   it('scrolls a partially clipped input into view when clicked', () => {
+    state.playlists = [{ id: 'p1', name: 'Alpha', url: 'http://host/a' }];
     settings.render();
     const main = container.querySelector<HTMLElement>('.settings-scroll')!;
-    const input = container.querySelector<HTMLInputElement>('#subdl-key')!;
+    const input = container.querySelector<HTMLInputElement>('.playlist-url')!;
     Object.defineProperty(main, 'clientHeight', { configurable: true, value: 800 });
     Object.defineProperty(main, 'scrollHeight', { configurable: true, value: 2000 });
     main.scrollTop = 200;
@@ -1423,14 +1422,6 @@ describe('Settings theme picker', () => {
       .toBe('Theme');
   });
 
-  it('renders preferred subtitles as a child setting', () => {
-    settings.render();
-    const item = container.querySelector('#os-pref-lang')?.closest('.settings-item');
-    expect(item?.querySelector('.settings-item-title')?.textContent)
-      .toBe('Preferred subtitle language');
-    expect(item?.closest('.settings-row')).toBeNull();
-  });
-
   it('persists the overlay style on Save & Apply', () => {
     click('#overlay-style .toggle-option[data-value="frosted"]');
     click('#save-settings');
@@ -1600,31 +1591,6 @@ describe('Settings editing', () => {
     cancel.mockRestore();
   });
 
-  it('asks before turning on AI program genres, counting in the prompt', async () => {
-    let finish: (value: { programs: number; requests: number }) => void = () => undefined;
-    const estimate = vi.spyOn(ProgramGenres, 'estimate')
-      .mockReturnValue(new Promise((resolve) => { finish = resolve; }));
-    const active = () => container.querySelector('#ai-program-genres .toggle-option.active')!.getAttribute('data-value');
-    click('#ai-program-genres [data-value="on"]');
-    expect(document.querySelector('.confirmation-title')?.textContent).toBe('AI program genres');
-    expect(document.querySelector('.confirmation-message')?.textContent).toBe('Checking…');
-    const confirm = document.querySelector<HTMLButtonElement>('[data-confirm-action="confirm"]')!;
-    expect(confirm.disabled).toBe(true);
-    settings.handleAction('left');
-    settings.handleAction('select');
-    expect(active()).toBe('off');
-
-    click('#ai-program-genres [data-value="on"]');
-    finish({ programs: 1234, requests: 3 });
-    await vi.waitFor(() => expect(document.querySelector('.confirmation-message')?.textContent)
-      .toBe('Programs without a genre in the next 24\u00a0hours:\u00a01,234\nAbout 3\u00a0requests will be sent to your AI server.'));
-    expect(document.querySelector<HTMLButtonElement>('[data-confirm-action="confirm"]')!.disabled).toBe(false);
-    settings.handleAction('left');
-    settings.handleAction('select');
-    expect(active()).toBe('on');
-    estimate.mockRestore();
-  });
-
   it('explains the cache scope and requires confirmation before clearing', async () => {
     click('#clear-cache');
     expect(document.querySelector('.confirmation-title')?.textContent).toBe('Clear cache?');
@@ -1743,39 +1709,16 @@ describe('Settings Recently Watched clearing', () => {
 
   describe('Settings Watchlist clearing', () => {
     beforeEach(() => {
-      state.playlists = [
-        {
-          id: 'x1',
-          name: 'Account Alpha',
-          url: 'http://host',
-          source: 'xtream',
-          xtream: { username: 'u', password: 'p' },
-        },
-        {
-          id: 'x2',
-          name: 'Account Bravo',
-          url: 'http://host',
-          source: 'xtream',
-          xtream: { username: 'u2', password: 'p2' },
-        },
-      ];
-      storageMock.getSelectedXtreamAccountId.mockReturnValue('x2');
+      state.animeVerse = true;
       settings.render();
     });
 
-    it('hides both collection clear settings without an enabled Xtream account', () => {
+    it('hides both collection clear settings when AnimeVerse is off', () => {
       const collections = (): Element[] => ['#clear-continue-watching', '#clear-watchlist']
         .map(id => container.querySelector(id)).filter((el): el is Element => !!el);
       expect(collections()).toHaveLength(2);
 
-      state.playlists = [{ id: 'p1', name: 'P1', url: 'http://host/a', source: 'url' }];
-      settings.render();
-      expect(collections()).toEqual([]);
-
-      state.playlists = [{
-        id: 'x1', name: 'Account Alpha', url: 'http://host', source: 'xtream', enabled: false,
-        xtream: { username: 'u', password: 'p' },
-      }];
+      state.animeVerse = false;
       settings.render();
       expect(collections()).toEqual([]);
     });
@@ -1783,7 +1726,7 @@ describe('Settings Recently Watched clearing', () => {
     it('shows the selected account in the Watchlist clear setting', () => {
       const action = container.querySelector('#clear-watchlist')?.closest('.settings-item--action');
       expect(action?.textContent).toContain('Watchlist');
-      expect(action?.textContent).toContain('Account Bravo');
+      expect(action?.textContent).toContain('AnimeVerse');
     });
 
     it('shows counts for the selected account in both collection settings', () => {
@@ -1792,13 +1735,13 @@ describe('Settings Recently Watched clearing', () => {
       settings.render();
       const resume = container.querySelector('#clear-continue-watching')?.closest('.settings-item--action');
       const watchlist = container.querySelector('#clear-watchlist')?.closest('.settings-item--action');
-      expect(resume?.textContent).toContain('Account Bravo');
-      expect(resume?.textContent).toContain('Clear saved playback progress for movies and series in "Account Bravo" (3).');
+      expect(resume?.textContent).toContain('AnimeVerse');
+      expect(resume?.textContent).toContain('Clear saved playback progress for movies and series in "AnimeVerse" (3).');
       expect(resume?.textContent).toContain('(3)');
       expect(watchlist?.textContent).toContain('(3)');
-      expect(storageMock.getResumeList).toHaveBeenLastCalledWith('x2');
-      expect(storageMock.getWatchlist).toHaveBeenCalledWith('x2', 'vod');
-      expect(storageMock.getWatchlist).toHaveBeenCalledWith('x2', 'series');
+      expect(storageMock.getResumeList).toHaveBeenLastCalledWith('bankai-animeverse');
+      expect(storageMock.getWatchlist).toHaveBeenCalledWith('bankai-animeverse', 'vod');
+      expect(storageMock.getWatchlist).toHaveBeenCalledWith('bankai-animeverse', 'series');
     });
 
     it('omits only concealed collection counts and retains account-wide clearing', () => {
@@ -1806,11 +1749,11 @@ describe('Settings Recently Watched clearing', () => {
         .mockImplementation(request => request.target.kind === 'vod-item'
           && request.target.itemId === 'hidden1');
       const hiddenResume = {
-        accountId: 'x2', kind: 'vod', itemId: 'hidden1', name: 'Title 1', poster: '',
+        accountId: 'bankai-animeverse', kind: 'vod', itemId: 'hidden1', name: 'Title 1', poster: '',
         ext: 'mp4', position: 100, duration: 600, updatedAt: 1,
       };
       const hiddenWatchlist = {
-        accountId: 'x2', kind: 'vod', itemId: 'hidden1', name: 'Title 1', poster: '',
+        accountId: 'bankai-animeverse', kind: 'vod', itemId: 'hidden1', name: 'Title 1', poster: '',
         categoryId: '1', addedAt: 1,
       };
       try {
@@ -1819,9 +1762,9 @@ describe('Settings Recently Watched clearing', () => {
         settings.render();
         const resumeHint = () => container.querySelector('#continue-watching-count-hint')?.textContent;
         const watchlistHint = () => container.querySelector('#watchlist-count-hint')?.textContent;
-        expect(resumeHint()).toContain('Account Bravo');
-        expect(resumeHint()).toContain('Clear saved playback progress for movies and series in "Account Bravo".');
-        expect(watchlistHint()).toContain('Account Bravo');
+        expect(resumeHint()).toContain('AnimeVerse');
+        expect(resumeHint()).toContain('Clear saved playback progress for movies and series in "AnimeVerse".');
+        expect(watchlistHint()).toContain('AnimeVerse');
         expect(resumeHint()).not.toMatch(/\(\d+\)/);
         expect(watchlistHint()).not.toMatch(/\(\d+\)/);
 
@@ -1829,14 +1772,14 @@ describe('Settings Recently Watched clearing', () => {
         click('#clear-continue-watching');
         settings.handleAction('left');
         settings.handleAction('select');
-        expect(storageMock.clearResumeList).toHaveBeenCalledExactlyOnceWith('x2');
+        expect(storageMock.clearResumeList).toHaveBeenCalledExactlyOnceWith('bankai-animeverse');
         expect(resumeHint()).toContain('(0)');
         expect(watchlistHint()).not.toMatch(/\(\d+\)/);
 
         click('#clear-watchlist');
         settings.handleAction('left');
         settings.handleAction('select');
-        expect(storageMock.clearWatchlist).toHaveBeenCalledExactlyOnceWith('x2');
+        expect(storageMock.clearWatchlist).toHaveBeenCalledExactlyOnceWith('bankai-animeverse');
       } finally {
         concealed.mockRestore();
         storageMock.getResumeList.mockReturnValue([]);
@@ -1847,30 +1790,30 @@ describe('Settings Recently Watched clearing', () => {
     it('confirms clearing movie and episode progress for only the selected account', () => {
       click('#clear-continue-watching');
       expect(document.querySelector('.confirmation-title')?.textContent).toBe('Clear Continue Watching?');
-      expect(document.querySelector('.confirmation-message')?.textContent).toContain('Account Bravo');
+      expect(document.querySelector('.confirmation-message')?.textContent).toContain('AnimeVerse');
       expect(document.querySelector('.confirmation-message')?.textContent).toBe(
-        'Clear all saved playback progress for movies and series in "Account Bravo"? Watchlist is not affected.',
+        'Clear all saved playback progress for movies and series in "AnimeVerse"? Watchlist is not affected.',
       );
       expect(storageMock.clearResumeList).not.toHaveBeenCalled();
       settings.handleAction('left');
       settings.handleAction('select');
-      expect(storageMock.clearResumeList).toHaveBeenCalledExactlyOnceWith('x2');
+      expect(storageMock.clearResumeList).toHaveBeenCalledExactlyOnceWith('bankai-animeverse');
       expect(storageMock.clearWatchlist).not.toHaveBeenCalled();
-      expect(toastMock.showToast).toHaveBeenCalledWith('Continue Watching cleared for "Account Bravo"');
+      expect(toastMock.showToast).toHaveBeenCalledWith('Continue Watching cleared for "AnimeVerse"');
       expect(container.querySelector('#continue-watching-count-hint')?.textContent).toContain('(0)');
     });
 
     it('requires confirmation and clears only the selected account', () => {
       click('#clear-watchlist');
       expect(document.querySelector('.confirmation-title')?.textContent).toBe('Clear Watchlist?');
-      expect(document.querySelector('.confirmation-message')?.textContent).toContain('Account Bravo');
+      expect(document.querySelector('.confirmation-message')?.textContent).toContain('AnimeVerse');
       expect(storageMock.clearWatchlist).not.toHaveBeenCalled();
 
       settings.handleAction('left');
       settings.handleAction('select');
 
-      expect(storageMock.clearWatchlist).toHaveBeenCalledWith('x2');
-      expect(toastMock.showToast).toHaveBeenCalledWith('Watchlist cleared for "Account Bravo"');
+      expect(storageMock.clearWatchlist).toHaveBeenCalledWith('bankai-animeverse');
+      expect(toastMock.showToast).toHaveBeenCalledWith('Watchlist cleared for "AnimeVerse"');
     });
   });
 
@@ -1921,50 +1864,8 @@ describe('Settings.save', () => {
     settings.render();
   });
 
-  it('defaults live preview to Off under Playback with its help text', () => {
-    const item = container.querySelector('#live-preview-setting')!.closest('.settings-item')!;
-    expect(item.closest('[data-settings-category]')?.getAttribute('data-settings-category'))
-      .toBe('playback');
-    expect(item.querySelector('.settings-item-title')?.textContent).toBe('Live preview');
-    expect(item.querySelector('.settings-item-hint')?.textContent)
-      .toBe('Watch live channels in a small window while you browse.');
-    expect(item.querySelector('.toggle-option.active')?.getAttribute('data-value')).toBe('off');
-    expect(storageMock.setLivePreview).not.toHaveBeenCalled();
-  });
-
-  it.each([false, true])('saves live preview from %s without reloading sources', (enabled) => {
-    state.playlists = [];
-    state.livePreview = enabled;
-    settings.render();
-    const activeValue = () => container.querySelector('#live-preview-setting .toggle-option.active')
-      ?.getAttribute('data-value');
-    expect(activeValue()).toBe(enabled ? 'on' : 'off');
-
-    click(`#live-preview-setting [data-value="${enabled ? 'off' : 'on'}"]`);
-    expect(activeValue()).toBe(enabled ? 'off' : 'on');
-    expect(state.livePreview).toBe(enabled);
-    expect(storageMock.setLivePreview).not.toHaveBeenCalled();
-
-    click('#save-settings');
-    expect(storageMock.setLivePreview).toHaveBeenCalledExactlyOnceWith(!enabled);
-    expect(state.livePreview).toBe(!enabled);
-    expect(onSave).toHaveBeenCalledWith('apply');
-    expect(storageMock.setAutoPlay).toHaveBeenCalledWith(false);
-    settings.render();
-    expect(activeValue()).toBe(enabled ? 'off' : 'on');
-  });
-
-  it.each([false, true])('discards an unsaved live preview change from %s on Cancel', (enabled) => {
-    state.livePreview = enabled;
-    settings.render();
-    click(`#live-preview-setting [data-value="${enabled ? 'off' : 'on'}"]`);
-    click('#cancel-settings');
-    expect(onSave).toHaveBeenCalledWith('cancel');
-    expect(storageMock.setLivePreview).not.toHaveBeenCalled();
-    expect(state.livePreview).toBe(enabled);
-    settings.render();
-    expect(container.querySelector('#live-preview-setting .toggle-option.active')?.getAttribute('data-value'))
-      .toBe(enabled ? 'on' : 'off');
+  it('omits the live preview toggle in Bankai', () => {
+    expect(container.querySelector('#live-preview-setting')).toBeNull();
   });
 
   it('persists trimmed playlists, EPG and auto-play, then reloads', () => {
@@ -2087,22 +1988,6 @@ describe('Settings.save', () => {
     expect(onSave).toHaveBeenCalledWith('apply');
   });
 
-  it('saves the Xtream catalog refresh interval when the control is available', () => {
-    state.playlists = [{
-      id: 'x1',
-      name: 'Account',
-      url: 'http://host',
-      source: 'xtream',
-      xtream: { username: 'u', password: 'p' },
-    }];
-    settings.render();
-
-    click('#xtream-catalog-refresh-interval [data-dropdown-value="12"]');
-    click('#save-settings');
-
-    expect(storageMock.setXtreamCatalogRefreshIntervalHours).toHaveBeenCalledWith(12);
-  });
-
   it('renders the Settings title in Simplified Chinese', () => {
     setLocale('zh-CN');
     settings.render();
@@ -2136,589 +2021,6 @@ describe('Settings.save', () => {
     click('#save-settings');
     expect(storageMock.setChannelCycleMode).toHaveBeenCalledWith('active');
   });
-
-  it('saves online subtitle credentials', () => {
-    settings.render();
-    (container.querySelector('#subdl-key') as HTMLInputElement).value = 'SK';
-    (container.querySelector('#os-key') as HTMLInputElement).value = 'OK';
-    (container.querySelector('#os-user') as HTMLInputElement).value = 'u';
-    (container.querySelector('#os-pass') as HTMLInputElement).value = 'p';
-    click('#os-pref-lang [data-dropdown-value="zh-CN"]');
-    click('#save-settings');
-    const cfg = storageMock.getOnlineSubtitleConfig();
-    expect(cfg.subdl.apiKey).toBe('SK');
-    expect(cfg.opensubtitles).toMatchObject({ apiKey: 'OK', username: 'u', password: 'p' });
-    expect(cfg.preferredLanguage).toBe('zh-CN');
-  });
-
-  it('saves the Assrt token', () => {
-    settings.render();
-    (container.querySelector('#assrt-key') as HTMLInputElement).value = 'AZ';
-    click('#save-settings');
-    expect(storageMock.getOnlineSubtitleConfig().assrt.apiKey).toBe('AZ');
-  });
-
-  it('saves the AI endpoint and limits, and forgets detected capabilities for a new model', () => {
-    state.llm = {
-      ...defaultLlmConfig(),
-      capabilities: { signature: 'x', structured: 'json_schema', effort: '', thinkingFields: false, maxCompletionTokens: false, maxOutputTokens: 0, checkedAt: 1 },
-    };
-    settings.render();
-    click('#ai-enabled [data-value="on"]');
-    const field = (id: string) => container.querySelector<HTMLInputElement>(`#${id}`)!;
-    field('ai-base-url').value = ' http://host:8080/v1 ';
-    field('ai-api-key').value = 'k1';
-    field('ai-model').value = 'm1';
-    field('ai-extra-headers').value = 'api-key: k2';
-    click('#ai-context-size [data-dropdown-value="8192"]');
-    click('#ai-daily-requests [data-dropdown-value="500"]');
-    click('#save-settings');
-    expect(storageMock.setLlmConfig).toHaveBeenCalledWith(expect.objectContaining({
-      enabled: true,
-      baseUrl: 'http://host:8080/v1',
-      apiKey: 'k1',
-      model: 'm1',
-      extraHeaders: 'api-key: k2',
-      contextTokens: 8192,
-      dailyRequestCap: 500,
-      dailyTokenCap: 0,
-      capabilities: null,
-    }));
-  });
-
-  it('shows today\'s AI usage', () => {
-    settings.render();
-    expect(container.querySelector('#ai-usage')?.textContent).toBe('Today: Requests 3 · Tokens 1,234');
-  });
-
-  it('tests the AI connection with the unsaved form values', async () => {
-    llmMock.testConnection.mockResolvedValue({ models: ['m0', 'm1'], capabilities: {} });
-    settings.render();
-    container.querySelector<HTMLInputElement>('#ai-base-url')!.value = 'http://host:8080/v1';
-    container.querySelector<HTMLInputElement>('#ai-model')!.value = 'm1';
-    click('#ai-test-connection');
-    await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent).toBe('Connected · 2 models'));
-    expect(llmMock.testConnection).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: 'http://host:8080/v1', model: 'm1' }));
-    expect(container.querySelector('#ai-status')?.classList.contains('ok')).toBe(true);
-    expect(storageMock.setLlmConfig).not.toHaveBeenCalled();
-  });
-
-  it('fits Context size to what the server reports, keeping a smaller choice', async () => {
-    state.llm = { ...defaultLlmConfig(), baseUrl: 'http://host:8080/v1' };
-    settings.render();
-    const size = (): string | undefined => container.querySelector<HTMLElement>('#ai-context-size')?.dataset.value;
-    const test = async (contextTokens: number, expected: string): Promise<void> => {
-      llmMock.testConnection.mockResolvedValueOnce({ models: ['m1'], capabilities: {}, contextTokens });
-      const calls = llmMock.testConnection.mock.calls.length;
-      click('#ai-test-connection');
-      await vi.waitFor(() => expect(llmMock.testConnection).toHaveBeenCalledTimes(calls + 1));
-      await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent).toBe('Connected · 1 model'));
-      expect(size()).toBe(expected);
-    };
-    container.querySelector<HTMLInputElement>('#ai-model')!.value = 'm1';
-    // A LAN server that reported nothing starts at the LAN default.
-    expect(size()).toBe('8192');
-
-    await test(262144, '128000');
-    await test(8192, '8192');
-    // A size Test connection set may rise again for a larger server.
-    await test(40960, '32000');
-    // Below every preset, the smallest one is closest.
-    await test(1024, '2048');
-
-    // A size the user picks stays when a server reports more.
-    container.querySelector<HTMLElement>('#ai-context-size [data-dropdown-value="4096"]')!.click();
-    expect(size()).toBe('4096');
-    await test(40960, '4096');
-
-    // The detected size is saved, so a later session may raise it too.
-    await test(2048, '2048');
-    click('#save-settings');
-    expect(storageMock.setLlmConfig).toHaveBeenLastCalledWith(expect.objectContaining({
-      contextTokens: 2048,
-      detectedContextTokens: 2048,
-    }));
-  });
-
-  it('shows 8192 as the default Context size for a LAN server and 16000 online, until one is picked', () => {
-    settings.render();
-    const size = (): string | undefined => container.querySelector<HTMLElement>('#ai-context-size')?.dataset.value;
-    const address = (url: string): void => {
-      const input = container.querySelector<HTMLInputElement>('#ai-base-url')!;
-      input.value = url;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    };
-    expect(size()).toBe('16000');
-    address('192.168.1.10:8080/v1');
-    expect(size()).toBe('8192');
-    address('https://api.host.test/v1');
-    expect(size()).toBe('16000');
-    address('http://127.0.0.1:8080/v1');
-    expect(size()).toBe('8192');
-    // Saved as the default, so it keeps following the server.
-    click('#save-settings');
-    expect(storageMock.setLlmConfig).toHaveBeenLastCalledWith(expect.objectContaining({ contextTokens: 0 }));
-
-    // A size picked in the form stays whatever the address.
-    container.querySelector<HTMLElement>('#ai-context-size [data-dropdown-value="16000"]')!.click();
-    address('http://192.168.1.11:8080/v1');
-    expect(size()).toBe('16000');
-  });
-
-  it('shows the LAN default for a saved LAN server that reported no context', () => {
-    state.llm = { ...defaultLlmConfig(), baseUrl: 'http://192.168.1.10:8080/v1' };
-    settings.render();
-    expect(container.querySelector<HTMLElement>('#ai-context-size')?.dataset.value).toBe('8192');
-  });
-
-  it('drops a Context size learned from one server when the address moves to another', () => {
-    state.llm = { ...defaultLlmConfig(), baseUrl: 'http://192.168.1.10:8080/v1', model: 'm1', contextTokens: 32000, detectedContextTokens: 32000 };
-    settings.render();
-    const size = (): string | undefined => container.querySelector<HTMLElement>('#ai-context-size')?.dataset.value;
-    const address = (url: string): void => {
-      const input = container.querySelector<HTMLInputElement>('#ai-base-url')!;
-      input.value = url;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    };
-    expect(size()).toBe('32000');
-    address('https://api.host.test/v1');
-    expect(size()).toBe('16000');
-    address('192.168.1.10:8080/v1');
-    expect(size()).toBe('32000');
-    address('http://192.168.1.11:8080/v1');
-    expect(size()).toBe('8192');
-    click('#save-settings');
-    expect(storageMock.setLlmConfig).toHaveBeenLastCalledWith(expect.objectContaining({ contextTokens: 0, detectedContextTokens: 0 }));
-  });
-
-  it('does not keep a size Test connection read once the address or model changes', async () => {
-    const size = (): string | undefined => container.querySelector<HTMLElement>('#ai-context-size')?.dataset.value;
-    const type = (id: string, value: string): void => {
-      const input = container.querySelector<HTMLInputElement>(id)!;
-      input.value = value;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    };
-    const test = async (): Promise<void> => {
-      llmMock.testConnection.mockResolvedValueOnce({ models: ['m1'], capabilities: {}, contextTokens: 32768 });
-      click('#ai-test-connection');
-      await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent).toBe('Connected · 1 model'));
-      expect(size()).toBe('32000');
-    };
-    state.llm = { ...defaultLlmConfig(), baseUrl: 'https://api.host.test/v1', model: 'm1' };
-    settings.render();
-    await test();
-    type('#ai-base-url', 'http://192.168.1.20:8080/v1');
-    expect(size()).toBe('8192');
-    click('#save-settings');
-    expect(storageMock.setLlmConfig).toHaveBeenLastCalledWith(expect.objectContaining({ contextTokens: 0, detectedContextTokens: 0 }));
-
-    state.llm = { ...defaultLlmConfig(), baseUrl: 'https://api.host.test/v1', model: 'm1' };
-    settings.render();
-    await test();
-    type('#ai-model', 'm2');
-    expect(size()).toBe('16000');
-    click('#save-settings');
-    expect(storageMock.setLlmConfig).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'm2', contextTokens: 0, detectedContextTokens: 0 }));
-  });
-
-  it('shows and saves the default for another model on the server a size was learned from, and the learned size again for its model', () => {
-    const size = (): string | undefined => container.querySelector<HTMLElement>('#ai-context-size')?.dataset.value;
-    const model = (value: string): void => {
-      const input = container.querySelector<HTMLInputElement>('#ai-model')!;
-      input.value = value;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    };
-    state.llm = { ...defaultLlmConfig(), baseUrl: 'http://192.168.1.10:8080/v1', model: 'm1', contextTokens: 32000, detectedContextTokens: 32000 };
-    settings.render();
-    expect(size()).toBe('32000');
-    model('m2');
-    expect(size()).toBe('8192');
-    model('m1');
-    expect(size()).toBe('32000');
-    model('m2');
-    click('#save-settings');
-    expect(storageMock.setLlmConfig).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'm2', contextTokens: 0, detectedContextTokens: 0 }));
-
-  });
-
-  it('drops a test\'s size for another model to the default, not to a size learned for the first model', async () => {
-    const size = (): string | undefined => container.querySelector<HTMLElement>('#ai-context-size')?.dataset.value;
-    state.llm = { ...defaultLlmConfig(), baseUrl: 'http://192.168.1.10:8080/v1', model: 'm1', contextTokens: 32000, detectedContextTokens: 32000 };
-    settings.render();
-    llmMock.testConnection.mockResolvedValueOnce({ models: ['m1'], capabilities: {}, contextTokens: 16384 });
-    click('#ai-test-connection');
-    await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent).toBe('Connected · 1 model'));
-    expect(size()).toBe('16000');
-    const input = container.querySelector<HTMLInputElement>('#ai-model')!;
-    input.value = 'm2';
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    expect(size()).toBe('8192');
-  });
-
-  it('keeps a picked size for another model on the server', () => {
-    const size = (): string | undefined => container.querySelector<HTMLElement>('#ai-context-size')?.dataset.value;
-    const model = (value: string): void => {
-      const input = container.querySelector<HTMLInputElement>('#ai-model')!;
-      input.value = value;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    };
-    state.llm = { ...defaultLlmConfig(), baseUrl: 'http://192.168.1.10:8080/v1', model: 'm1', contextTokens: 4096, detectedContextTokens: 32000 };
-    settings.render();
-    model('m2');
-    expect(size()).toBe('4096');
-    click('#save-settings');
-    expect(storageMock.setLlmConfig).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'm2', contextTokens: 4096 }));
-  });
-
-  it('keeps 16000 picked for a LAN server, shown and saved, whatever the address', () => {
-    state.llm = { ...defaultLlmConfig(), baseUrl: 'http://192.168.1.10:8080/v1', contextTokens: 16000 };
-    settings.render();
-    const size = (): string | undefined => container.querySelector<HTMLElement>('#ai-context-size')?.dataset.value;
-    expect(size()).toBe('16000');
-    const input = container.querySelector<HTMLInputElement>('#ai-base-url')!;
-    input.value = 'http://192.168.1.11:8080/v1';
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    expect(size()).toBe('16000');
-    click('#save-settings');
-    expect(storageMock.setLlmConfig).toHaveBeenLastCalledWith(expect.objectContaining({ contextTokens: 16000 }));
-  });
-
-  it('names the AI connection failure', async () => {
-    settings.render();
-    container.querySelector<HTMLInputElement>('#ai-model')!.value = 'm1';
-    llmMock.testConnection.mockRejectedValueOnce(new LlmError('auth', 'HTTP 401', 401));
-    click('#ai-test-connection');
-    await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent).toBe('Invalid API key'));
-    expect(container.querySelector('#ai-status')?.classList.contains('err')).toBe(true);
-
-    llmMock.testConnection.mockRejectedValueOnce(new LlmError('config', 'HTTP 404', 404, 0, 'address'));
-    click('#ai-test-connection');
-    await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent)
-      .toBe('Check the server URL. It usually ends in /v1.'));
-
-    llmMock.testConnection.mockRejectedValueOnce(new LlmError('config', 'HTTP 404', 404));
-    click('#ai-test-connection');
-    await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent).toBe('Model not found'));
-
-    llmMock.testConnection.mockRejectedValueOnce(new LlmError('config', 'HTTP 400', 400, 0, 'model'));
-    click('#ai-test-connection');
-    await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent).toBe('Model not found'));
-
-    // A working key the account may not use for this model is not "Invalid API key".
-    llmMock.testConnection.mockRejectedValueOnce(new LlmError('config', 'HTTP 403', 403, 0, 'permission'));
-    click('#ai-test-connection');
-    await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent).toBe('Server error (403)'));
-
-    llmMock.testConnection.mockRejectedValueOnce(new LlmError('rate', 'HTTP 429', 429));
-    click('#ai-test-connection');
-    await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent)
-      .toBe('Rate limit or quota reached. Try again later.'));
-
-    container.querySelector<HTMLInputElement>('#ai-base-url')!.value = 'http://host:8080/v1';
-    container.querySelector<HTMLInputElement>('#ai-model')!.value = '';
-    llmMock.listModels.mockResolvedValueOnce([]);
-    click('#ai-test-connection');
-    await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent)
-      .toBe('Enter the server URL and model first.'));
-  });
-
-  it('reports a working model as connected even when the server lists it under another name', async () => {
-    llmMock.testConnection.mockResolvedValue({ models: ['m1:latest'], capabilities: {} });
-    settings.render();
-    container.querySelector<HTMLInputElement>('#ai-model')!.value = 'm1';
-    click('#ai-test-connection');
-    await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent).toBe('Connected · 1 model'));
-  });
-
-  it('fills in the model when a server with an empty model serves exactly one', async () => {
-    llmMock.listModels.mockResolvedValueOnce(['m1']);
-    llmMock.testConnection.mockResolvedValueOnce({ models: ['m1'], capabilities: {} });
-    settings.render();
-    container.querySelector<HTMLInputElement>('#ai-base-url')!.value = 'http://host:8080/v1';
-    container.querySelector<HTMLInputElement>('#ai-model')!.value = '';
-    click('#ai-test-connection');
-    await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent).toBe('Connected · 1 model'));
-    expect(container.querySelector<HTMLInputElement>('#ai-model')!.value).toBe('m1');
-    expect(llmMock.testConnection).toHaveBeenCalledWith(expect.objectContaining({ model: 'm1' }));
-  });
-
-  it('still asks for a model when the server serves several, or none can be listed', async () => {
-    settings.render();
-    container.querySelector<HTMLInputElement>('#ai-base-url')!.value = 'http://host:8080/v1';
-    container.querySelector<HTMLInputElement>('#ai-model')!.value = '';
-    llmMock.listModels.mockResolvedValueOnce(['m1', 'm2']);
-    click('#ai-test-connection');
-    await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent).toBe('Enter the server URL and model first.'));
-    expect(container.querySelector<HTMLInputElement>('#ai-model')!.value).toBe('');
-    expect(llmMock.testConnection).not.toHaveBeenCalled();
-
-    llmMock.listModels.mockRejectedValueOnce(new LlmError('network', 'Request failed'));
-    click('#ai-test-connection');
-    await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent).toBe('Can’t reach the server'));
-  });
-
-  it('runs one connection test at a time', async () => {
-    let finish!: () => void;
-    llmMock.testConnection.mockImplementation(() => new Promise((resolve) => {
-      finish = () => resolve({ models: [], capabilities: {} });
-    }));
-    settings.render();
-    click('#ai-test-connection');
-    click('#ai-test-connection');
-    expect(llmMock.testConnection).toHaveBeenCalledTimes(1);
-    const button = container.querySelector('#ai-test-connection')!;
-    expect(button.classList.contains('is-busy')).toBe(true);
-    expect(button.hasAttribute('data-focusable')).toBe(true);
-    finish();
-    await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent).toBe('Connected'));
-    expect(button.classList.contains('is-busy')).toBe(false);
-  });
-
-  it('keeps the D-pad on Test connection while it checks and after', async () => {
-    let finish: (value: { models: string[]; capabilities: object }) => void = () => undefined;
-    llmMock.testConnection.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
-    settings.render();
-    container.querySelector<HTMLInputElement>('#ai-model')!.value = 'm1';
-    const focused = () => container.querySelector<HTMLElement>('[data-focusable].focused')?.id;
-    container.querySelector('#ai-test-connection')!.dispatchEvent(new CustomEvent('nav:hover', { bubbles: true }));
-    settings.handleAction('select');
-    await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent).toBe('Checking…'));
-    expect(focused()).toBe('ai-test-connection');
-    // OK while it checks starts no second test.
-    settings.handleAction('select');
-    expect(llmMock.testConnection).toHaveBeenCalledTimes(1);
-    finish({ models: ['m1'], capabilities: {} });
-    await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent).toBe('Connected · 1 model'));
-    expect(focused()).toBe('ai-test-connection');
-  });
-
-  it('adds a missing http:// and saves what the connection test detected', async () => {
-    const signature = capabilitySignature({ ...defaultLlmConfig(), baseUrl: 'http://192.168.1.5:11434/v1', model: 'm1' });
-    const tested: LlmCapabilities = { signature, structured: 'json_object', effort: '', thinkingFields: true, maxCompletionTokens: false, maxOutputTokens: 0, checkedAt: 2 };
-    llmMock.testConnection.mockResolvedValue({ models: [], capabilities: tested });
-    state.llm = {
-      ...defaultLlmConfig(),
-      baseUrl: 'http://192.168.1.5:11434/v1',
-      model: 'm1',
-      capabilities: { ...tested, structured: 'prompt', checkedAt: 1 },
-    };
-    settings.render();
-    container.querySelector<HTMLInputElement>('#ai-base-url')!.value = '192.168.1.5:11434/v1';
-    click('#ai-test-connection');
-    await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent).toBe('Connected'));
-    expect(llmMock.testConnection).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: 'http://192.168.1.5:11434/v1' }));
-    click('#save-settings');
-    expect(storageMock.setLlmConfig).toHaveBeenCalledWith(expect.objectContaining({
-      baseUrl: 'http://192.168.1.5:11434/v1',
-      capabilities: tested,
-    }));
-
-    // A later save must not bring the old test back over what requests learned since.
-    const learned = { ...tested, maxCompletionTokens: true, checkedAt: 3 };
-    state.llm = { ...state.llm, capabilities: learned };
-    click('#save-settings');
-    expect(storageMock.setLlmConfig).toHaveBeenLastCalledWith(expect.objectContaining({ capabilities: learned }));
-  });
-
-  it('clears a saved key from the form when the address moves to another server, and restores it on return', () => {
-    state.llm = { ...defaultLlmConfig(), baseUrl: 'http://host:8080/v1', model: 'm1', apiKey: 'k1', extraHeaders: 'api-key: k2' };
-    settings.render();
-    const url = container.querySelector<HTMLInputElement>('#ai-base-url')!;
-    const key = container.querySelector<HTMLInputElement>('#ai-api-key')!;
-    const headers = container.querySelector<HTMLInputElement>('#ai-extra-headers')!;
-    const type = (value: string) => {
-      url.value = value;
-      url.dispatchEvent(new Event('input', { bubbles: true }));
-    };
-    type('http://host:8080/v1/');
-    expect(key.value).toBe('k1');
-    type('other.lan:8080/v1');
-    expect([key.value, headers.value]).toEqual(['', '']);
-    type('host:8080/v1');
-    expect([key.value, headers.value]).toEqual(['k1', 'api-key: k2']);
-    type('other.lan:8080/v1');
-    click('#save-settings');
-    expect(storageMock.setLlmConfig).toHaveBeenCalledWith(expect.objectContaining({ apiKey: '', extraHeaders: '' }));
-  });
-
-  it('keeps the saved key from a new server even when the headers were edited first', () => {
-    state.llm = { ...defaultLlmConfig(), baseUrl: 'https://api.host.test/v1', model: 'm1', apiKey: 'k1', extraHeaders: '' };
-    settings.render();
-    const url = container.querySelector<HTMLInputElement>('#ai-base-url')!;
-    const headers = container.querySelector<HTMLInputElement>('#ai-extra-headers')!;
-    headers.value = 'X-Org: o1';
-    url.value = 'http://192.168.1.5:8080/v1';
-    url.dispatchEvent(new Event('input', { bubbles: true }));
-    expect(container.querySelector<HTMLInputElement>('#ai-api-key')!.value).toBe('');
-    expect(headers.value).toBe('X-Org: o1');
-  });
-
-  it('shows phone-saved AI and subtitle values without discarding edits made on the TV', () => {
-    state.llm = { ...defaultLlmConfig(), baseUrl: 'http://host:8080/v1', model: 'm1', apiKey: 'k1' };
-    settings.render();
-    const field = (id: string) => container.querySelector<HTMLInputElement>(`#${id}`)!;
-    field('subdl-key').value = 'typed-on-tv';
-    click('#ai-enabled [data-value="on"]');
-
-    state.llm = { ...state.llm, model: 'm2', apiKey: 'k2' };
-    state.onlineSubtitles = { ...state.onlineSubtitles, preferredLanguage: 'zh-CN', subdl: { apiKey: 'from-phone' } };
-    settings.applyExternalChanges({ subtitles: true, ai: true });
-
-    expect(field('ai-model').value).toBe('m2');
-    expect(field('ai-api-key').value).toBe('k2');
-    expect(field('subdl-key').value).toBe('typed-on-tv');
-    expect(container.querySelector<HTMLElement>('#os-pref-lang')!.dataset.value).toBe('zh-CN');
-    expect(container.querySelector('#ai-enabled .toggle-option.active')?.getAttribute('data-value')).toBe('on');
-    click('#save-settings');
-    expect(storageMock.setLlmConfig).toHaveBeenCalledWith(expect.objectContaining({ model: 'm2', apiKey: 'k2', enabled: true }));
-  });
-
-  it('keeps a cleared key restorable across a phone change on the same server', () => {
-    state.llm = { ...defaultLlmConfig(), baseUrl: 'http://host:8080/v1', model: 'm1', apiKey: 'k1' };
-    settings.render();
-    const field = (id: string) => container.querySelector<HTMLInputElement>(`#${id}`)!;
-    const typeUrl = (value: string) => {
-      field('ai-base-url').value = value;
-      field('ai-base-url').dispatchEvent(new Event('input', { bubbles: true }));
-    };
-    typeUrl('http://other.lan:8080/v1');
-    expect(field('ai-api-key').value).toBe('');
-    // The phone changes only the model, on the same server.
-    state.llm = { ...state.llm, model: 'm2' };
-    settings.applyExternalChanges({ subtitles: false, ai: true });
-    typeUrl('http://host:8080/v1');
-    expect(field('ai-api-key').value).toBe('k1');
-  });
-
-  it('drops a key typed on the TV when the phone moves the endpoint to another server', () => {
-    state.llm = { ...defaultLlmConfig(), baseUrl: 'http://host:8080/v1', model: 'm1', apiKey: 'k1' };
-    settings.render();
-    const field = (id: string) => container.querySelector<HTMLInputElement>(`#${id}`)!;
-    field('ai-api-key').value = 'typed-on-tv';
-    state.llm = { ...state.llm, baseUrl: 'http://other.lan:8080/v1', apiKey: '' };
-    settings.applyExternalChanges({ subtitles: false, ai: true });
-    expect(field('ai-base-url').value).toBe('http://other.lan:8080/v1');
-    expect(field('ai-api-key').value).toBe('');
-  });
-
-  it('keeps a phone key out of a form whose address was typed for another server', () => {
-    state.llm = { ...defaultLlmConfig(), baseUrl: 'http://host-a:8080/v1', model: 'm1', apiKey: 'kA' };
-    settings.render();
-    const field = (id: string) => container.querySelector<HTMLInputElement>(`#${id}`)!;
-    const typeUrl = (value: string) => {
-      field('ai-base-url').value = value;
-      field('ai-base-url').dispatchEvent(new Event('input', { bubbles: true }));
-    };
-    typeUrl('http://host-b:8080/v1');
-    // The phone moves the endpoint to C with a new key.
-    state.llm = { ...state.llm, baseUrl: 'http://host-c:8080/v1', apiKey: 'kC', extraHeaders: 'api-key: hC' };
-    settings.applyExternalChanges({ subtitles: false, ai: true });
-    expect(field('ai-base-url').value).toBe('http://host-b:8080/v1');
-    expect([field('ai-api-key').value, field('ai-extra-headers').value]).toEqual(['', '']);
-    // Typing the phone's server brings its key back; leaving it clears it again.
-    typeUrl('host-c:8080/v1');
-    expect([field('ai-api-key').value, field('ai-extra-headers').value]).toEqual(['kC', 'api-key: hC']);
-    typeUrl('http://host-b:8080/v1');
-    click('#save-settings');
-    expect(storageMock.setLlmConfig).toHaveBeenLastCalledWith(expect.objectContaining({
-      baseUrl: 'http://host-b:8080/v1', apiKey: '', extraHeaders: '',
-    }));
-  });
-
-  it('keeps a key the phone adds for the saved server out of an address typed for another', () => {
-    state.llm = { ...defaultLlmConfig(), baseUrl: 'http://host-a:8080/v1', model: 'm1', apiKey: '' };
-    settings.render();
-    const field = (id: string) => container.querySelector<HTMLInputElement>(`#${id}`)!;
-    field('ai-base-url').value = 'http://host-b:8080/v1';
-    field('ai-base-url').dispatchEvent(new Event('input', { bubbles: true }));
-    state.llm = { ...state.llm, apiKey: 'kA2' };
-    settings.applyExternalChanges({ subtitles: false, ai: true });
-    expect(field('ai-api-key').value).toBe('');
-  });
-
-  it('keeps a key typed beside an address also typed here when the phone saves that same server', () => {
-    state.llm = { ...defaultLlmConfig(), baseUrl: 'http://host-a:8080/v1', model: 'm1', apiKey: 'kA' };
-    settings.render();
-    const field = (id: string) => container.querySelector<HTMLInputElement>(`#${id}`)!;
-    field('ai-base-url').value = 'http://host-c:8080/v1';
-    field('ai-base-url').dispatchEvent(new Event('input', { bubbles: true }));
-    field('ai-api-key').value = 'kC';
-    state.llm = { ...state.llm, baseUrl: 'http://host-c:8080/v1', apiKey: '' };
-    settings.applyExternalChanges({ subtitles: false, ai: true });
-    expect(field('ai-api-key').value).toBe('kC');
-  });
-
-  it('keeps an open subtitle-language menu open with focus in it when the phone changes the language', () => {
-    settings.render();
-    const dd = container.querySelector<HTMLElement>('#os-pref-lang')!;
-    click('#os-pref-lang [data-dropdown-trigger]');
-    expect(dd.classList.contains('open')).toBe(true);
-    state.onlineSubtitles = { ...state.onlineSubtitles, preferredLanguage: 'zh-CN' };
-    settings.applyExternalChanges({ subtitles: true, ai: false });
-    expect(dd.classList.contains('open')).toBe(true);
-    expect(dd.dataset.value).toBe('zh-CN');
-    expect(dd.querySelector('.dropdown-option.active')?.getAttribute('data-dropdown-value')).toBe('zh-CN');
-  });
-
-  it('keeps the AI connection result when the phone changes only subtitles', async () => {
-    llmMock.testConnection.mockResolvedValueOnce({ models: [], capabilities: {} });
-    settings.render();
-    click('#ai-test-connection');
-    await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent).toBe('Connected'));
-    settings.applyExternalChanges({ subtitles: true, ai: false });
-    expect(container.querySelector('#ai-status')?.textContent).toBe('Connected');
-    settings.applyExternalChanges({ subtitles: false, ai: true });
-    expect(container.querySelector('#ai-status')?.textContent).toBe('');
-  });
-
-  it('puts the extra headers before Test connection, so a test uses them', () => {
-    settings.render();
-    const headers = container.querySelector('#ai-extra-headers')!;
-    const test = container.querySelector('#ai-test-connection')!;
-    expect(headers.compareDocumentPosition(test) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it('ignores a connection test that outlives the form it ran on', async () => {
-    let finish!: () => void;
-    const tested = { signature: 'x', structured: 'json_object' as const, effort: '', thinkingFields: false, maxCompletionTokens: false, maxOutputTokens: 0, checkedAt: 2 };
-    llmMock.testConnection.mockImplementationOnce(() => new Promise((resolve) => {
-      finish = () => resolve({ models: [], capabilities: tested });
-    }));
-    state.llm = { ...state.llm, capabilities: null };
-    settings.render();
-    click('#ai-test-connection');
-    settings.render();
-    const button = container.querySelector('#ai-test-connection')!;
-    expect(button.hasAttribute('disabled')).toBe(false);
-    finish();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(container.querySelector('#ai-status')?.textContent).toBe('');
-    click('#save-settings');
-    expect(storageMock.setLlmConfig).toHaveBeenCalledWith(expect.objectContaining({ capabilities: null }));
-  });
-
-  it('forgets a finished connection test when the form is rendered again', async () => {
-    const config = { ...defaultLlmConfig(), baseUrl: 'http://ai.test/v1', model: 'm1' };
-    const tested = { signature: `${config.baseUrl}|${config.model}`, structured: 'json_object' as const, effort: '', thinkingFields: false, maxCompletionTokens: false, maxOutputTokens: 0, checkedAt: 2 };
-    llmMock.testConnection.mockResolvedValueOnce({ models: [], capabilities: tested });
-    state.llm = config;
-    settings.render();
-    click('#ai-test-connection');
-    await vi.waitFor(() => expect(container.querySelector('#ai-status')?.textContent).toBe('Connected'));
-    settings.render();
-    click('#save-settings');
-    expect(storageMock.setLlmConfig).toHaveBeenCalledWith(expect.objectContaining({ capabilities: null }));
-  });
-
-  it('saves a cleared server URL and model as not configured', () => {
-    state.llm = { ...defaultLlmConfig(), baseUrl: 'http://host:8080/v1', model: 'm1' };
-    settings.render();
-    container.querySelector<HTMLInputElement>('#ai-base-url')!.value = '';
-    container.querySelector<HTMLInputElement>('#ai-model')!.value = '';
-    click('#save-settings');
-    expect(storageMock.setLlmConfig).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: '', model: '' }));
-  });
 });
 
 describe('Settings.handleAction', () => {
@@ -2740,8 +2042,9 @@ describe('Settings.handleAction', () => {
   });
 
   it('only shows a field the pointer left on the next OK, without taking the caret', () => {
+    state.playlists = [{ id: 'p1', name: 'Alpha', url: 'http://host/a' }];
     settings.render();
-    const field = container.querySelector<HTMLInputElement>('#subdl-key')!;
+    const field = container.querySelector<HTMLInputElement>('.playlist-name')!;
     hover(field);
     unhover(field);
     expect(rings()).toEqual([]);
@@ -2755,9 +2058,10 @@ describe('Settings.handleAction', () => {
   });
 
   it('keeps the ring on a field with the caret and hands it to the hovered control after', () => {
+    state.playlists = [{ id: 'p1', name: 'Alpha', url: 'http://host/a' }];
     settings.render();
-    const field = container.querySelector<HTMLInputElement>('#subdl-key')!;
-    const other = container.querySelector<HTMLInputElement>('#assrt-key')!;
+    const field = container.querySelector<HTMLInputElement>('.playlist-name')!;
+    const other = container.querySelector<HTMLInputElement>('.playlist-url')!;
     hover(field);
     settings.handleAction('select');
     expect(document.activeElement).toBe(field);
@@ -2772,8 +2076,9 @@ describe('Settings.handleAction', () => {
   });
 
   it('lets Back and Up take the caret out of a field', () => {
+    state.playlists = [{ id: 'p1', name: 'Alpha', url: 'http://host/a' }];
     settings.render();
-    const field = container.querySelector<HTMLInputElement>('#assrt-key')!;
+    const field = container.querySelector<HTMLInputElement>('.playlist-url')!;
     hover(field);
     settings.handleAction('select');
     expect(document.activeElement).toBe(field);
@@ -2789,8 +2094,9 @@ describe('Settings.handleAction', () => {
   });
 
   it('takes the caret out of a field on a remote arrow that names only its key code', () => {
+    state.playlists = [{ id: 'p1', name: 'Alpha', url: 'http://host/a' }];
     settings.render();
-    const field = container.querySelector<HTMLInputElement>('#assrt-key')!;
+    const field = container.querySelector<HTMLInputElement>('.playlist-url')!;
     hover(field);
     settings.handleAction('select');
     expect(document.activeElement).toBe(field);
@@ -2808,8 +2114,9 @@ describe('Settings.handleAction', () => {
   });
 
   it('takes the caret out of a field when something above Settings takes the keys', () => {
+    state.playlists = [{ id: 'p1', name: 'Alpha', url: 'http://host/a' }];
     settings.render();
-    const field = container.querySelector<HTMLInputElement>('#subdl-key')!;
+    const field = container.querySelector<HTMLInputElement>('.playlist-name')!;
     hover(field);
     settings.handleAction('select');
     const elsewhere = Focus.register({ id: scopeId('test.elsewhere'), root: document.body });
@@ -2820,8 +2127,9 @@ describe('Settings.handleAction', () => {
   });
 
   it('does not preview the hovered swatch when Settings gives the keys away from a field', () => {
+    state.playlists = [{ id: 'p1', name: 'Alpha', url: 'http://host/a' }];
     settings.render();
-    const field = container.querySelector<HTMLInputElement>('#subdl-key')!;
+    const field = container.querySelector<HTMLInputElement>('.playlist-name')!;
     const swatch = container.querySelector<HTMLElement>('.theme-swatch[data-theme-id="arctic"]')!;
     hover(field);
     settings.handleAction('select');
@@ -2994,7 +2302,7 @@ describe('Settings.handleAction', () => {
   it('brings a picked category to the top of the pane and marks it', () => {
     settings.render();
     const main = container.querySelector<HTMLElement>('.settings-scroll')!;
-    const target = container.querySelector<HTMLElement>('#settings-subtitles')!;
+    const target = container.querySelector<HTMLElement>('#settings-playback')!;
     let scrolled = 0;
     Object.defineProperty(main, 'scrollTop', {
       configurable: true, get: () => scrolled, set: (v: number) => { scrolled = v; },
@@ -3004,18 +2312,19 @@ describe('Settings.handleAction', () => {
     main.getBoundingClientRect = () => ({ top: 0 } as DOMRect);
     target.getBoundingClientRect = () => ({ top: 300 - scrolled } as DOMRect);
 
-    click('[data-settings-target="subtitles"]');
+    click('[data-settings-target="playback"]');
 
     expect(target.getBoundingClientRect().top).toBe(main.getBoundingClientRect().top);
     expect(container.querySelector('.settings-nav-item.active')?.getAttribute('data-settings-target'))
-      .toBe('subtitles');
+      .toBe('playback');
   });
 
   it('leaves room for the focus glow when revealing a control in the settings scroller', () => {
+    state.playlists = [{ id: 'p1', name: 'Alpha', url: 'http://host/a' }];
     settings.render();
     Focus.setBase(() => settings.focusScope);
     const main = container.querySelector<HTMLElement>('.settings-scroll')!;
-    const subdl = container.querySelector<HTMLElement>('#subdl-key')!;
+    const subdl = container.querySelector<HTMLElement>('.playlist-name')!;
     let scrolled = 0;
     Object.defineProperty(main, 'scrollTop', {
       configurable: true, get: () => scrolled, set: (v: number) => { scrolled = v; },
@@ -3029,7 +2338,7 @@ describe('Settings.handleAction', () => {
       height: 50,
     } as DOMRect);
 
-    settings.focusScope.focus('=subdl-key', 'key');
+    settings.focusScope.focus('=playlist:p1:name', 'key');
     Focus.flush();
 
     // Scrolled past the input's bottom edge by at least 24px so the 20px glow clears the scroller.
@@ -3038,10 +2347,11 @@ describe('Settings.handleAction', () => {
   });
 
   it('does not log a clipped repair when nudging a control inside the glow margin only', () => {
+    state.playlists = [{ id: 'p1', name: 'Alpha', url: 'http://host/a' }];
     settings.render();
     Focus.setBase(() => settings.focusScope);
     const main = container.querySelector<HTMLElement>('.settings-scroll')!;
-    const subdl = container.querySelector<HTMLElement>('#subdl-key')!;
+    const subdl = container.querySelector<HTMLElement>('.playlist-name')!;
     let scrolled = 0;
     Object.defineProperty(main, 'scrollTop', {
       configurable: true, get: () => scrolled, set: (v: number) => { scrolled = v; },
@@ -3058,12 +2368,12 @@ describe('Settings.handleAction', () => {
 
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     try {
-      settings.focusScope.focus('=subdl-key', 'key');
+      settings.focusScope.focus('=playlist:p1:name', 'key');
       Focus.flush();
       expect(scrolled).toBe(14);
       // Scroll back into the 24px margin (still unclipped) so the second pass reaches the return line.
       scrolled = 0;
-      settings.focusScope.focus('=subdl-key', 'key');
+      settings.focusScope.focus('=playlist:p1:name', 'key');
       Focus.flush();
       expect(scrolled).toBe(14);
       const clippedLogs = logSpy.mock.calls.filter(args => args.join(' ').includes('reason=clipped'));
@@ -3074,11 +2384,12 @@ describe('Settings.handleAction', () => {
   });
 
   it('uses instant scroll-behavior=auto when revealing repeated key moves in settings', () => {
+    state.playlists = [{ id: 'p1', name: 'Alpha', url: 'http://host/a' }];
     settings.render();
     Focus.setBase(() => settings.focusScope);
     const main = container.querySelector<HTMLElement>('.settings-scroll')!;
-    const subdl = container.querySelector<HTMLElement>('#subdl-key')!;
-    const assrt = container.querySelector<HTMLElement>('#assrt-key')!;
+    const subdl = container.querySelector<HTMLElement>('.playlist-name')!;
+    const assrt = container.querySelector<HTMLElement>('.playlist-url')!;
     let scrolled = 0;
     const behaviors: string[] = [];
     Object.defineProperty(main, 'scrollTop', {
@@ -3095,9 +2406,9 @@ describe('Settings.handleAction', () => {
     subdl.getBoundingClientRect = () => ({ top: 610 - scrolled, bottom: 660 - scrolled, height: 50 } as DOMRect);
     assrt.getBoundingClientRect = () => ({ top: 720 - scrolled, bottom: 770 - scrolled, height: 50 } as DOMRect);
 
-    settings.focusScope.focus('=subdl-key', 'key');
+    settings.focusScope.focus('=playlist:p1:name', 'key');
     Focus.flush();
-    settings.focusScope.focus('=assrt-key', 'key');
+    settings.focusScope.focus('=playlist:p1:url', 'key');
     Focus.flush();
 
     expect(behaviors).toEqual(['', 'auto']);
@@ -3400,466 +2711,6 @@ describe('Settings listener lifecycle', () => {
   });
 });
 
-describe('Settings Xtream section', () => {
-  it('renders credential fields with stored values for an xtream account', () => {
-    state.playlists = [{
-      id: 'x1', name: 'My Provider', url: 'http://host:8080',
-      source: 'xtream', xtream: { username: 'user1', password: 'pass1' },
-    }];
-    settings.render();
-    const card = container.querySelector('#xtream-entries .xtream-card')!;
-    expect(card).not.toBeNull();
-    expect(card.querySelector<HTMLInputElement>('.xtream-name')!.value).toBe('My Provider');
-    expect(card.querySelector<HTMLInputElement>('.xtream-url')!.value).toBe('http://host:8080');
-    expect(card.querySelector<HTMLInputElement>('.xtream-username')!.value).toBe('user1');
-    expect(card.querySelector<HTMLElement>('.xtream-output .dropdown')!.dataset.value).toBe('ts');
-    const pw = card.querySelector<HTMLInputElement>('.xtream-password')!;
-    expect(pw.value).toBe('pass1');
-    expect(pw.type).toBe('password');
-  });
-
-  it('renders and preserves a disabled Xtream account', () => {
-    state.playlists = [{
-      id: 'x1', name: 'My Provider', url: 'http://host:8080', source: 'xtream',
-      enabled: false, xtream: { username: 'user1', password: 'pass1' },
-    }];
-    settings.render();
-    const card = container.querySelector<HTMLElement>('#xtream-entries .xtream-card')!;
-    expect(card.classList.contains('source-disabled')).toBe(true);
-    expect(card.querySelector<HTMLElement>('.source-toggle')?.dataset.enabled).toBe('false');
-
-    click('#save-settings');
-
-    const saved = storageMock.setPlaylists.mock.calls.at(-1)![0] as PlaylistEntry[];
-    expect(saved[0].enabled).toBe(false);
-  });
-
-  it('keeps xtream accounts out of the M3U Playlists list', () => {
-    state.playlists = [
-      { id: 'p1', name: 'M3U', url: 'http://m3u', source: 'url' },
-      { id: 'x1', name: 'Acct', url: 'http://host:8080', source: 'xtream', xtream: { username: 'u', password: 'p' } },
-    ];
-    settings.render();
-    const rows = container.querySelectorAll('#playlist-entries .settings-row:not(.playlist-header-row)');
-    expect(rows).toHaveLength(1);
-    expect(rows[0].querySelector<HTMLInputElement>('.playlist-url')!.value).toBe('http://m3u');
-    expect(container.querySelectorAll('#xtream-entries .xtream-card')).toHaveLength(1);
-  });
-
-  it('shows the empty hint when no xtream accounts are configured', () => {
-    state.playlists = [];
-    settings.render();
-    expect(container.querySelector('#xtream-entries .xtream-card')).toBeNull();
-    expect(container.querySelector('#xtream-entries .empty-hint')?.textContent)
-      .toBe('No Xtream accounts added yet');
-    expect(container.querySelector<HTMLElement>('#add-xtream')).not.toBeNull();
-  });
-
-  it('places phone setup beside Language and keeps Xtream Accounts above Playlists', () => {
-    settings.render();
-    const heads = Array.from(container.querySelectorAll('.settings-section-title'))
-      .map((h) => h.textContent);
-    expect(heads[0]).toBe('Language');
-    expect(heads[1]).toBe('Set up with your phone or computer');
-    expect(container.querySelector('#app-language')?.closest('.settings-general-row'))
-      .toBe(container.querySelector('#setup-info')?.closest('.settings-general-row'));
-    expect(heads.indexOf('Language')).toBeLessThan(heads.indexOf('Xtream Accounts'));
-    expect(heads.indexOf('Xtream Accounts')).toBeLessThan(heads.indexOf('Playlists'));
-  });
-
-  it('shows the phone setup QR panel without an extra action', () => {
-    settings.render();
-    const panel = container.querySelector<HTMLElement>('#setup-info')!;
-    expect(panel.classList.contains('hidden')).toBe(false);
-    expect(container.querySelector('#phone-setup-toggle')).toBeNull();
-  });
-
-  it('adds a blank xtream card and drops the empty hint', () => {
-    state.playlists = [];
-    settings.render();
-    expect(container.querySelector<HTMLElement>('#add-xtream')).not.toBeNull();
-    click('#add-xtream');
-    expect(container.querySelectorAll('#xtream-entries .xtream-card')).toHaveLength(1);
-    expect(container.querySelector('#xtream-entries .empty-hint')).toBeNull();
-    const card = container.querySelector('#xtream-entries .xtream-card')!;
-    expect(card.querySelector<HTMLElement>('.xtream-card')).toBeNull(); // one card, not nested
-    expect(card.getAttribute('data-id')).toBeTruthy(); // seeded a stable id
-  });
-
-  it('removes an xtream card and restores the empty hint when the last one goes', () => {
-    state.playlists = [
-      { id: 'x1', name: 'Acct', url: 'http://host:8080', source: 'xtream', xtream: { username: 'u', password: 'p' } },
-    ];
-    settings.render();
-    expect(container.querySelectorAll('#xtream-entries .xtream-card')).toHaveLength(1);
-    click('#xtream-entries .remove-xtream');
-    expect(container.querySelectorAll('#xtream-entries .xtream-card')).toHaveLength(0);
-    expect(container.querySelector('#xtream-entries .empty-hint')?.textContent)
-      .toBe('No Xtream accounts added yet');
-  });
-
-  it('removes only the card whose button was clicked', () => {
-    state.playlists = [
-      { id: 'x1', name: 'A', url: 'http://a:8080', source: 'xtream', xtream: { username: 'u', password: 'p' } },
-      { id: 'x2', name: 'B', url: 'http://b:8080', source: 'xtream', xtream: { username: 'u', password: 'p' } },
-    ];
-    settings.render();
-    const cardB = Array.from(container.querySelectorAll<HTMLElement>('#xtream-entries .xtream-card'))
-      .find(c => c.dataset.id === 'x1')!; // remove the first
-    cardB.querySelector<HTMLElement>('.remove-xtream')!
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    const remaining = Array.from(container.querySelectorAll<HTMLElement>('#xtream-entries .xtream-card'));
-    expect(remaining).toHaveLength(1);
-    expect(remaining[0].dataset.id).toBe('x2');
-  });
-
-  function fillCard(card: HTMLElement, v: { name?: string; url?: string; user?: string; pass?: string }): void {
-    if (v.name !== undefined) card.querySelector<HTMLInputElement>('.xtream-name')!.value = v.name;
-    if (v.url !== undefined) card.querySelector<HTMLInputElement>('.xtream-url')!.value = v.url;
-    if (v.user !== undefined) card.querySelector<HTMLInputElement>('.xtream-username')!.value = v.user;
-    if (v.pass !== undefined) card.querySelector<HTMLInputElement>('.xtream-password')!.value = v.pass;
-  }
-
-  it('saves a complete card as a source:xtream entry (normalized url) and reloads', () => {
-    state.playlists = [{ id: 'p1', name: 'M3U', url: 'http://m3u', source: 'url' }];
-    settings.render();
-    click('#add-xtream');
-    const card = container.querySelector<HTMLElement>('#xtream-entries .xtream-card')!;
-    fillCard(card, { name: 'My Provider', url: 'host:8080/', user: 'user1', pass: 'pass1' });
-    const id = card.dataset.id!;
-
-    click('#save-settings');
-
-    expect(storageMock.setPlaylists).toHaveBeenCalledWith([
-      { id: 'p1', name: 'M3U', url: 'http://m3u', source: 'url' },
-      {
-        id,
-        name: 'My Provider',
-        url: 'http://host:8080',
-        source: 'xtream',
-        xtream: { username: 'user1', password: 'pass1', liveOutput: 'ts' },
-      },
-    ]);
-    expect(onSave).toHaveBeenCalledWith('reload');
-  });
-
-  it('persists an explicit HLS preference', () => {
-    state.playlists = [{
-      id: 'x1', name: 'Acct', url: 'http://host:8080',
-      source: 'xtream', xtream: { username: 'u', password: 'p' },
-    }];
-    settings.render();
-    click('#xtream-output-x1 [data-dropdown-value="m3u8"]');
-    click('#save-settings');
-    const saved = storageMock.setPlaylists.mock.calls.at(-1)![0] as PlaylistEntry[];
-    expect(saved[0].xtream?.liveOutput).toBe('m3u8');
-    expect(onSave).toHaveBeenCalledWith('reload');
-  });
-
-  it('falls back to the host as the label when none is given', () => {
-    state.playlists = [];
-    settings.render();
-    click('#add-xtream');
-    const card = container.querySelector<HTMLElement>('#xtream-entries .xtream-card')!;
-    fillCard(card, { url: 'http://host:8080', user: 'u', pass: 'p' });
-    click('#save-settings');
-    const saved = storageMock.setPlaylists.mock.calls.at(-1)![0] as { name: string }[];
-    expect(saved).toHaveLength(1);
-    expect(saved[0].name).toBe('host:8080');
-  });
-
-  it('skips an incomplete card (missing a credential) rather than persist a broken account', () => {
-    state.playlists = [];
-    settings.render();
-    click('#add-xtream'); // complete
-    click('#add-xtream'); // missing password
-    const cards = container.querySelectorAll<HTMLElement>('#xtream-entries .xtream-card');
-    fillCard(cards[0], { name: 'A', url: 'http://a:8080', user: 'u', pass: 'p' });
-    fillCard(cards[1], { name: 'B', url: 'http://b:8080', user: 'u', pass: '' });
-    click('#save-settings');
-    const saved = storageMock.setPlaylists.mock.calls.at(-1)![0] as { name: string; source?: string }[];
-    const xtream = saved.filter(p => p.source === 'xtream');
-    expect(xtream).toHaveLength(1);
-    expect(xtream[0].name).toBe('A');
-  });
-
-  const flush = () => new Promise((r) => setTimeout(r, 0));
-
-  it('Check shows status, expiry and connections for a verified account', async () => {
-    state.playlists = [
-      { id: 'x1', name: 'Acct', url: 'http://host:8080', source: 'xtream', xtream: { username: 'u', password: 'p' } },
-    ];
-    settings.render();
-    xtreamMock.getAccountInfo.mockResolvedValueOnce({
-      auth: true, status: 'Active', expiresAt: 1786000000, maxConnections: 2, activeConnections: 1,
-      allowedOutputFormats: ['ts', 'm3u8'],
-    });
-    click('#xtream-entries .check-xtream');
-    await flush();
-    const status = container.querySelector('#xtream-entries .xtream-status')!;
-    expect(status.classList.contains('ok')).toBe(true);
-    expect(status.textContent).toContain('Active');
-    expect(status.textContent).toMatch(/expires \d{4}-\d{2}-\d{2}/);
-    expect(status.textContent).toContain('1/2');
-  });
-
-  it('Check reports a login failure for auth:0', async () => {
-    state.playlists = [
-      { id: 'x1', name: 'Acct', url: 'http://host:8080', source: 'xtream', xtream: { username: 'u', password: 'p' } },
-    ];
-    settings.render();
-    xtreamMock.getAccountInfo.mockResolvedValueOnce({
-      auth: false, status: '', expiresAt: null, maxConnections: 0, activeConnections: 0,
-      allowedOutputFormats: [],
-    });
-    click('#xtream-entries .check-xtream');
-    await flush();
-    const status = container.querySelector('#xtream-entries .xtream-status')!;
-    expect(status.classList.contains('err')).toBe(true);
-    expect(status.textContent).toContain('Login failed');
-  });
-
-  it('Check prompts to complete the fields when a credential is missing, without a lookup', async () => {
-    state.playlists = [];
-    settings.render();
-    click('#add-xtream');
-    const card = container.querySelector<HTMLElement>('#xtream-entries .xtream-card')!;
-    fillCard(card, { url: 'http://host:8080', user: 'u', pass: '' }); // no password
-    card.querySelector<HTMLElement>('.check-xtream')!
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await flush();
-    expect(xtreamMock.getAccountInfo).not.toHaveBeenCalled();
-    const status = card.querySelector('.xtream-status')!;
-    expect(status.classList.contains('err')).toBe(true);
-    expect(status.textContent).toContain('server URL, username, and password');
-  });
-
-  it('Check reports a verify failure when the panel is unreachable (null)', async () => {
-    state.playlists = [
-      { id: 'x1', name: 'Acct', url: 'http://host:8080', source: 'xtream', xtream: { username: 'u', password: 'p' } },
-    ];
-    settings.render();
-    xtreamMock.getAccountInfo.mockResolvedValueOnce(null);
-    click('#xtream-entries .check-xtream');
-    await flush();
-    const status = container.querySelector('#xtream-entries .xtream-status')!;
-    expect(status.classList.contains('err')).toBe(true);
-    expect(status.textContent).toContain('verify');
-  });
-});
-
-describe('Settings Xtream Live categories', () => {
-  const snapshots = new Map<string, XtreamLiveCategorySnapshot>();
-  const account = (over: Partial<PlaylistEntry['xtream']> = {}) => ({
-    id: 'x1', name: 'Acct', url: 'http://host:8080', source: 'xtream' as const,
-    xtream: { username: 'u', password: 'p', ...over },
-  });
-  const flush = () => new Promise((r) => setTimeout(r, 0));
-  const picker = () => document.body.querySelector<HTMLElement>('.live-category-picker');
-  const button = () => container.querySelector<HTMLElement>('#xtream-entries .xtream-live-categories')!;
-  const savedXtream = () => (storageMock.setPlaylists.mock.calls.at(-1)![0] as PlaylistEntry[])
-    .filter(pl => pl.source === 'xtream');
-
-  beforeEach(() => {
-    snapshots.clear();
-    storageMock.getLiveCategorySnapshot.mockImplementation(
-      ((id: string) => snapshots.get(id) ?? null) as () => null,
-    );
-    xtreamMock.getLiveCategories.mockResolvedValue([
-      { id: 'c1', name: 'Alpha', parentId: '' },
-      { id: 'c2', name: 'Bravo', parentId: '' },
-      { id: 'c3', name: 'Charlie', parentId: '' },
-    ]);
-  });
-
-  afterEach(() => {
-    storageMock.getLiveCategorySnapshot.mockImplementation(() => null);
-    xtreamMock.getLiveCategories.mockResolvedValue([]);
-  });
-
-  it('shows All on the card when the account has no filter', () => {
-    state.playlists = [account()];
-    settings.render();
-    const btn = button();
-    const foot = btn.parentElement!;
-    expect(foot.querySelector('.check-xtream')!.nextElementSibling).toBe(btn);
-    expect(btn.querySelector('.xtream-live-categories-value')?.textContent).toBe('All');
-    expect(btn.querySelector('.xtream-live-categories-new')).toBeNull();
-  });
-
-  it('shows the kept share and a badge for unseen categories in include mode', () => {
-    state.playlists = [account({ liveCategories: { mode: 'include', ids: ['c1'] } })];
-    snapshots.set('x1', {
-      knownIds: ['c1', 'c2'],
-      announcedIds: ['c3', 'c4'],
-      counts: { c1: 4, c2: 2, c3: 1, c4: 1 },
-    });
-    settings.render();
-    expect(button().querySelector('.xtream-live-categories-value')?.textContent).toBe('1 of 4');
-    expect(button().querySelector('.xtream-live-categories-new')?.textContent).toBe('2 new');
-  });
-
-  it('counts kept categories in exclude mode without a new badge', () => {
-    state.playlists = [account({ liveCategories: { mode: 'exclude', ids: ['c2'] } })];
-    snapshots.set('x1', {
-      knownIds: ['c1', 'c2'],
-      announcedIds: [],
-      counts: { c1: 4, c2: 2, c3: 1 },
-    });
-    settings.render();
-    expect(button().querySelector('.xtream-live-categories-value')?.textContent).toBe('2 of 3');
-    expect(button().querySelector('.xtream-live-categories-new')).toBeNull();
-  });
-
-  it('omits the share while the catalog size is unknown', () => {
-    const content = document.createElement('div');
-    morph(content, liveCategoriesButtonContent({ mode: 'include', ids: ['c1'] }, null));
-    expect(content.querySelector('.xtream-live-categories-value')).toBeNull();
-    expect(content.textContent).toBe('Live categories');
-  });
-
-  it('keeps the stored filter on save while the server and username are unchanged', () => {
-    const liveCategories = { mode: 'include' as const, ids: ['c1'] };
-    state.playlists = [account({ liveCategories })];
-    settings.render();
-    const card = container.querySelector<HTMLElement>('#xtream-entries .xtream-card')!;
-    card.querySelector<HTMLInputElement>('.xtream-url')!.value = 'host:8080/';
-    card.querySelector<HTMLInputElement>('.xtream-password')!.value = 'p2';
-    click('#save-settings');
-    expect(savedXtream()[0].xtream).toEqual({
-      username: 'u', password: 'p2', liveOutput: 'ts', liveCategories,
-    });
-  });
-
-  it('drops the stored filter on save when the username changes', () => {
-    state.playlists = [account({ liveCategories: { mode: 'include', ids: ['c1'] } })];
-    settings.render();
-    container.querySelector<HTMLInputElement>('#xtream-entries .xtream-username')!.value = 'u2';
-    click('#save-settings');
-    expect(savedXtream()[0].xtream).toEqual({ username: 'u2', password: 'p', liveOutput: 'ts' });
-  });
-
-  it('asks for credentials instead of opening the picker on an incomplete card', async () => {
-    state.playlists = [];
-    settings.render();
-    click('#add-xtream');
-    const card = container.querySelector<HTMLElement>('#xtream-entries .xtream-card')!;
-    card.querySelector<HTMLInputElement>('.xtream-url')!.value = 'http://host:8080';
-    card.querySelector<HTMLInputElement>('.xtream-username')!.value = 'u';
-    card.querySelector<HTMLElement>('.xtream-live-categories')!
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await flush();
-
-    const status = card.querySelector('.xtream-status')!;
-    expect(status.classList.contains('err')).toBe(true);
-    expect(status.textContent).toContain('server URL, username, and password');
-    expect(settings.isPromptVisible).toBe(false);
-    expect(picker()?.classList.contains('hidden') ?? true).toBe(true);
-    expect(xtreamMock.getLiveCategories).not.toHaveBeenCalled();
-  });
-
-  it('saves the picker result for the same account and records a reviewed snapshot', async () => {
-    state.playlists = [account()];
-    snapshots.set('x1', { knownIds: ['c1', 'c9'], announcedIds: ['c3'], counts: { c1: 5, c9: 2 } });
-    settings.render();
-    click('#xtream-entries .xtream-live-categories');
-    await flush();
-
-    expect(settings.isPromptVisible).toBe(true);
-    expect(picker()!.classList.contains('hidden')).toBe(false);
-    picker()!.querySelector<HTMLElement>('[data-category-id="c2"]')!
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    Focus.owner()!.handle('yellow');
-
-    expect(settings.isPromptVisible).toBe(false);
-    expect(storageMock.setLiveCategorySnapshot).toHaveBeenCalledWith('x1', {
-      knownIds: ['c1', 'c2', 'c3'],
-      announcedIds: [],
-      counts: { c1: 5 },
-    });
-    expect(button().querySelector('.xtream-live-categories-value')?.textContent).toBe('2 of 3');
-
-    click('#save-settings');
-    expect(savedXtream()[0].xtream?.liveCategories).toEqual({ mode: 'include', ids: ['c1', 'c3'] });
-    expect(onSave).toHaveBeenCalledWith('reload');
-  });
-
-  it('drops a picker result when the username changes before save', async () => {
-    state.playlists = [account()];
-    settings.render();
-    click('#xtream-entries .xtream-live-categories');
-    await flush();
-    picker()!.querySelector<HTMLElement>('[data-category-id="c2"]')!
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    Focus.owner()!.handle('yellow');
-    storageMock.setLiveCategorySnapshot.mockClear();
-    container.querySelector<HTMLInputElement>('#xtream-entries .xtream-username')!.value = 'u2';
-
-    click('#save-settings');
-
-    expect(savedXtream()[0].xtream?.liveCategories).toBeUndefined();
-    expect(storageMock.setLiveCategorySnapshot).not.toHaveBeenCalledWith('x1', expect.objectContaining({
-      knownIds: ['c1', 'c2', 'c3'], announcedIds: [],
-    }));
-  });
-
-  it('keeps the reviewed snapshot when the account is re-pointed before the picker opens', async () => {
-    state.playlists = [account()];
-    snapshots.set('x1', { knownIds: ['c1'], announcedIds: [], counts: {} });
-    storageMock.setLiveCategorySnapshot.mockImplementation(
-      ((id: string, snap: XtreamLiveCategorySnapshot) => { snapshots.set(id, snap); }) as () => void,
-    );
-    // Mirrors StorageService pruning the snapshot of a re-pointed account.
-    storageMock.setPlaylists.mockImplementation((() => { snapshots.clear(); return true; }) as () => boolean);
-    settings.render();
-    container.querySelector<HTMLInputElement>('#xtream-entries .xtream-username')!.value = 'u2';
-    click('#xtream-entries .xtream-live-categories');
-    await flush();
-    Focus.owner()!.handle('yellow');
-    expect(storageMock.setLiveCategorySnapshot).not.toHaveBeenCalled();
-    expect(snapshots.get('x1')).toEqual({ knownIds: ['c1'], announcedIds: [], counts: {} });
-
-    click('#save-settings');
-
-    expect(savedXtream()[0].xtream?.username).toBe('u2');
-    expect(snapshots.get('x1')).toEqual({ knownIds: ['c1', 'c2', 'c3'], announcedIds: [], counts: {} });
-    storageMock.setLiveCategorySnapshot.mockReset();
-    storageMock.setPlaylists.mockReset();
-  });
-
-  it('does not write a re-pointed account snapshot when saving the playlists fails', async () => {
-    state.playlists = [account()];
-    storageMock.setPlaylists.mockReturnValue(false);
-    settings.render();
-    container.querySelector<HTMLInputElement>('#xtream-entries .xtream-username')!.value = 'u2';
-    click('#xtream-entries .xtream-live-categories');
-    await flush();
-    Focus.owner()!.handle('yellow');
-
-    click('#save-settings');
-
-    expect(storageMock.setPlaylists).toHaveBeenCalled();
-    expect(storageMock.setLiveCategorySnapshot).not.toHaveBeenCalled();
-    storageMock.setPlaylists.mockReset();
-  });
-
-  it('routes actions to the open picker and hides it on dismissPrompt', async () => {
-    state.playlists = [account({ liveCategories: { mode: 'include', ids: ['c1'] } })];
-    settings.render();
-    click('#xtream-entries .xtream-live-categories');
-    await flush();
-    expect(settings.isPromptVisible).toBe(true);
-
-    settings.dismissPrompt();
-
-    expect(settings.isPromptVisible).toBe(false);
-    expect(picker()!.classList.contains('hidden')).toBe(true);
-    expect(storageMock.setLiveCategorySnapshot).not.toHaveBeenCalled();
-    click('#save-settings');
-    expect(savedXtream()[0].xtream?.liveCategories).toEqual({ mode: 'include', ids: ['c1'] });
-  });
-});
-
 describe('Settings re-render', () => {
   const XSS = '<img src=x onerror=alert(1)>';
   const hover = (el: Element) => el.dispatchEvent(new CustomEvent('nav:hover', { bubbles: true }));
@@ -3881,7 +2732,7 @@ describe('Settings re-render', () => {
   it('keeps every control node, so focus and listeners survive', () => {
     settings.render();
     const selectors = [
-      '#save-settings', '.playlist-url', '.xtream-password', '.manual-epg-url',
+      '#save-settings', '.playlist-url', '.manual-epg-url',
       '.theme-swatch', '.settings-nav-item', '#app-language .dropdown-trigger',
       '#auto-play .toggle-option', '#playlist-entries .source-toggle', '.settings-scroll',
     ];
@@ -3913,7 +2764,6 @@ describe('Settings re-render', () => {
     name.value = 'Edited';
     click('#auto-play [data-value="on"]');
     click('#add-playlist');
-    click('#add-xtream');
     expect(container.querySelectorAll('#playlist-entries [data-source-entry]')).toHaveLength(2);
 
     reopen();
@@ -3922,7 +2772,6 @@ describe('Settings re-render', () => {
     expect(container.querySelector('#auto-play .toggle-option.active')?.getAttribute('data-value'))
       .toBe('off');
     expect(container.querySelectorAll('#playlist-entries [data-source-entry]')).toHaveLength(1);
-    expect(container.querySelectorAll('#xtream-entries .xtream-card')).toHaveLength(1);
   });
 
   it('follows a stored value that changed since the field was edited', () => {
@@ -3944,11 +2793,9 @@ describe('Settings re-render', () => {
     settings.render();
     settings.render();
     click('#add-epg-source');
-    click('#add-xtream');
 
     expect(container.querySelector('img')).toBeNull();
     expect(container.querySelector<HTMLInputElement>('.playlist-name')!.value).toBe(XSS);
-    expect(container.querySelector<HTMLInputElement>('.xtream-name')!.value).toBe(XSS);
     expect(container.querySelector<HTMLInputElement>('.manual-epg-url')!.value)
       .toBe(`http://host/g.xml?${XSS}`);
     const scopes = Array.from(container.querySelectorAll('.manual-epg-source'))

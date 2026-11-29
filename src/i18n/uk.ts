@@ -170,7 +170,7 @@ export const UK_MESSAGES = {
   'catalog.playFromStart': 'Дивитися спочатку',
   'catalog.watchTrailer': 'Дивитися трейлер',
   'catalog.trailerPromptTitle': 'Дивитися на YouTube?',
-  'catalog.trailerPromptMessage': 'Трейлер відкриється в застосунку YouTube. Щоб повернутися, знову відкрийте webOS IPTV Player з головного екрана.',
+  'catalog.trailerPromptMessage': 'Трейлер відкриється в застосунку YouTube. Щоб повернутися, знову відкрийте Bankai з головного екрана.',
   'catalog.openYoutube': 'Відкрити YouTube',
   'catalog.trailerFailed': 'Не вдалося відкрити YouTube.',
   'catalog.addWatchlist': 'Додати до «Переглянути пізніше»',

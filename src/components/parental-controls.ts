@@ -1,3 +1,5 @@
+import { ANIMEVERSE } from '../services/animeverse';
+import { ANIME_CATEGORIES, animeSeries } from '../services/anime-catalog';
 import type {
   Action,
   CatalogCategoryTarget,
@@ -426,6 +428,7 @@ export class ParentalControls {
         sources.push({ key: `series:${account.id}`, kind: 'series', account });
       }
     }
+    sources.push({ key: `series:${ANIMEVERSE.id}`, kind: 'series', account: ANIMEVERSE });
     return sources;
   }
 
@@ -515,7 +518,9 @@ export class ParentalControls {
         });
         this.adoptLiveSource(source.account, this.groupTargets());
       } else {
-        const categories = source.kind === 'vod'
+        const categories = source.account.id === ANIMEVERSE.id
+          ? ANIME_CATEGORIES
+          : source.kind === 'vod'
           ? await loadVodCategories(source.account, controller.signal)
           : await loadSeriesCategories(source.account, controller.signal);
         if (controller.signal.aborted) return;
@@ -559,7 +564,13 @@ export class ParentalControls {
       .map(([key]) => decodeURIComponent(key.slice(prefix.length)));
     if (!ids.length) return;
     try {
-      const members = await this.ruledMembers(source, ids, signal)
+      const members = source.account.id === ANIMEVERSE.id
+        ? (await Promise.all(this.groups.map(group =>
+          animeSeries((group.target as CatalogCategoryTarget).categoryId, signal))))
+          .reduce<SeriesItem[]>((all, items) => all.concat(items), [])
+          .filter(item => ids.includes(item.seriesId))
+          .map((item): [string, string] => [item.seriesId, item.categoryId])
+        : await this.ruledMembers(source, ids, signal)
         ?? (source.kind === 'vod'
           ? (await loadAllVodStreams(source.account, signal))
             .map((item): [string, string] => [item.streamId, item.categoryId])
@@ -798,7 +809,9 @@ export class ParentalControls {
           items = this.liveItems(channels);
         } else {
           const categoryId = (group.target as CatalogCategoryTarget).categoryId;
-          items = source.kind === 'vod'
+          items = source.account.id === ANIMEVERSE.id
+            ? (await animeSeries(categoryId, controller.signal)).map(item => this.seriesItem(item))
+            : source.kind === 'vod'
             ? (await loadVodStreams(source.account, categoryId, controller.signal))
               .map(item => this.vodItem(item))
             : (await loadSeries(source.account, categoryId, controller.signal))

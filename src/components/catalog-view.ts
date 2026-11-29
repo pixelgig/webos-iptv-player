@@ -1235,6 +1235,10 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
           this.nav.setRestrict(dd.querySelector<HTMLElement>('.dropdown-menu'));
           this.pick(this.placementVia(), () => toggleDropdown(this.container, this.nav, dd));
         }
+      } else if (dd?.id === 'anime-source' && el.dataset.dropdownValue !== undefined) {
+        const source = el.dataset.dropdownValue;
+        this.dismissSort(this.placementVia());
+        this.selectBrowseOption(source);
       } else if (dd && el.dataset.dropdownValue !== undefined && /-grid-(genre|show)$/.test(dd.id)) {
         const value = el.dataset.dropdownValue;
         commitDropdownOption(el);
@@ -2542,6 +2546,12 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
     `;
   }
 
+  protected browseOptions(): Safe { return html``; }
+
+  protected selectBrowseOption(_value: string): void {}
+
+  protected compactBrowse(): boolean { return false; }
+
   private allCategoriesButton(): Safe {
     return html`
       <button class="btn catalog-all-categories" type="button" data-self-activate
@@ -2626,22 +2636,22 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
     const heroBg = this.heroArt ? this.heroUrl(this.heroArt) : '';
     const heroName = picked?.art ? picked.name : hero ? this.itemName(hero) : this.kicker;
     morph(browse, html`
-      <div class="catalog-view catalog-browse" data-nav-container>
+      <div class="catalog-view catalog-browse${this.compactBrowse() ? ' catalog-compact' : ''}" data-nav-container>
         ${!hasContent
           ? html`<p class="catalog-hint catalog-empty">${this.emptyMessage}</p>`
           : html`
-            <div class="catalog-hero" data-under-tab-bar style="background-image: url('${heroBg}')">
+            ${this.compactBrowse() ? '' : html`<div class="catalog-hero" data-under-tab-bar style="background-image: url('${heroBg}')">
               <div class="catalog-hero-scrim"></div>
             </div>
             <div class="catalog-hero-body">
               <div class="catalog-hero-kicker">${this.kicker}</div>
               <h1 class="catalog-hero-title">${heroName}</h1>
-            </div>
+            </div>`}
             <div class="catalog-rails">
               <div class="catalog-rails-spacer"></div>
               <div class="catalog-rails-body">
                 ${this.categories.length ? html`
-                  <div class="catalog-entry-row" data-key="entry-row" data-nav-container data-nav-leave-left="" data-nav-leave-right="">${this.allCategoriesButton()}</div>
+                  <div class="catalog-entry-row" data-key="entry-row" data-nav-container data-nav-leave-left="" data-nav-leave-right="">${this.allCategoriesButton()}${this.browseOptions()}</div>
                 ` : ''}
                 ${continueRail}
                 ${watchlistRail}

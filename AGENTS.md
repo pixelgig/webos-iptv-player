@@ -1,5 +1,13 @@
 # AGENTS.md
 
+## Bankai handoff
+
+- Read `BANKAI_GOAL_AND_SOURCES.md` for product scope. Obtain explicit
+  confirmation from pixelgig before editing, replacing, renaming, or deleting
+  that file.
+- Append exactly one line to `AI_CHANGE_LOG.md` for each completed change
+  using its numbering and attribution format.
+
 IPTV player for LG webOS TVs. Vanilla TypeScript (no UI framework), bundled
 with esbuild and packaged as a webOS `.ipk`. A separate bundled webOS JS
 service (`bundled-service/`) provides LAN M3U uploads over Luna + HTTP. App

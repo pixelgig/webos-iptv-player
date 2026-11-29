@@ -609,6 +609,7 @@ export interface SeriesItem {
   year?: number;
   genre?: string;
   backdrop?: string;
+  episodeCount?: number;
 }
 
 export interface Episode {

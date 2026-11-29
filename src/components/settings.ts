@@ -9,7 +9,6 @@ import {
   PLAYER_OSD_TIMEOUT_MS_OPTIONS,
   REFRESH_INTERVAL_HOUR_OPTIONS,
   StorageService,
-  XTREAM_CATALOG_REFRESH_HOUR_OPTIONS,
 } from '../services/storage-service';
 import { EpgService } from '../services/epg-service';
 import { ChannelCustomizationService } from '../services/channel-customization';
@@ -26,7 +25,6 @@ import {
   ChannelHealthService,
   type ChannelHealthProgress,
 } from '../services/channel-health';
-import { createXtreamClient } from '../services/xtream-client';
 import type { SettingsChanges } from '../services/setup-client';
 import { LlmService } from '../services/llm/llm-service';
 import { LlmError } from '../services/llm/client';
@@ -45,9 +43,7 @@ import {
   originOf,
 } from '../services/llm/config';
 import type { LlmCapabilities, LlmConfig } from '../services/llm/types';
-import { newLiveCategoryIds, normalizeLiveCategoryFilter } from '../utils/xtream-category-filter';
-import { LiveCategoryPicker } from './live-category-picker';
-import { normalizeXtreamBaseUrl, normalizeXtreamLiveOutputPreference } from '../utils/xtream-url';
+import { newLiveCategoryIds } from '../utils/xtream-category-filter';
 import { genPlaylistId, isSourceEnabled } from '../utils/playlist';
 import { channelKey } from '../utils/channel';
 import { formatEpgOffset } from '../utils/epg-offset';
@@ -60,6 +56,7 @@ import { ThemeEditor } from './theme-editor';
 import { showToast } from './toast';
 import { ConfirmationPrompt } from './confirmation-prompt';
 import { sourceToggle, toggleGroup } from './toggle-controls';
+import { ANIMEVERSE } from '../services/animeverse';
 import {
   closeDropdown,
   commitDropdownOption,
@@ -69,7 +66,6 @@ import {
 } from './dropdown';
 import qrcode from 'qrcode-generator';
 import { createLogger } from '../utils/logger';
-import { SUBTITLE_LANGUAGES } from '../utils/subtitle-tracks';
 import { ParentalControlService, isResumeConcealed, isWatchlistConcealed } from '../services/parental-control';
 import { parentalPinSupported } from '../services/parental-pin';
 import { VIDEO_QUALITIES, isVideoQuality } from '../utils/video-quality';
@@ -89,11 +85,9 @@ import {
 } from '../services/motion-service';
 import {
   ADVANCED_ICON,
-  AI_ICON,
   APPEARANCE_ICON,
   CHEVRON_DOWN,
   CHEVRON_UP,
-  CAPTIONS_ICON,
   DATABASE_ICON,
   GLOBE_ICON,
   GUIDE_ICON,
@@ -176,15 +170,6 @@ function themeSwatch(theme: { id: string; name: string }, activeId: string): Saf
     </button>`;
 }
 
-/** Preferred-subtitle-language options for the online-subtitle search ranking.
- *  '' = no preference. */
-function subtitleLanguages(): { value: string; label: string }[] {
-  return [
-    { value: '', label: t('settings.any') },
-    ...SUBTITLE_LANGUAGES.map(({ code, label }) => ({ value: code, label })),
-  ];
-}
-
 function languageOptions(): { value: LocalePreference; label: string }[] {
   return [
     { value: 'system', label: t('settings.languageSystem') },
@@ -203,13 +188,6 @@ function refreshIntervalOptions(): { value: string; label: string }[] {
     label: hours === 0
       ? t('common.off')
       : tp('settings.refreshHours', hours),
-  }));
-}
-
-function xtreamCatalogRefreshIntervalOptions(): { value: string; label: string }[] {
-  return XTREAM_CATALOG_REFRESH_HOUR_OPTIONS.map(hours => ({
-    value: String(hours),
-    label: tp('settings.refreshHours', hours),
   }));
 }
 
@@ -272,16 +250,6 @@ const SETTINGS_CATEGORIES: readonly {
     icon: raw(PLAYBACK_ICON),
   },
   {
-    id: 'subtitles',
-    label: 'settings.onlineSubtitles',
-    icon: raw(CAPTIONS_ICON),
-  },
-  {
-    id: 'ai',
-    label: 'settings.ai',
-    icon: raw(AI_ICON),
-  },
-  {
     id: 'advanced',
     label: 'settings.advanced',
     icon: raw(ADVANCED_ICON),
@@ -294,17 +262,6 @@ const SETTINGS_CATEGORIES: readonly {
 ];
 
 const AI_CONTEXT_SIZES = [2048, 4096, 8192, 16000, 32000, 128000];
-const AI_REQUEST_LIMITS = [0, 100, 500, 1000, 5000];
-const AI_TOKEN_LIMITS = [0, 100000, 500000, 1000000, 5000000];
-
-// The stored value stays selectable even when it isn't one of the presets.
-function aiCountOptions(values: number[], current: number, zeroIsNoLimit: boolean): { value: string; label: string }[] {
-  const all = values.indexOf(current) >= 0 ? values : values.concat(current).sort((a, b) => a - b);
-  return all.map(value => ({
-    value: String(value),
-    label: zeroIsNoLimit && value === 0 ? t('settings.aiNoLimit') : formatNumber(value),
-  }));
-}
 
 function aiFailureText(error: unknown): string {
   const reason = error instanceof LlmError ? error.reason : 'network';
@@ -325,23 +282,6 @@ function aiFailureText(error: unknown): string {
     case 'blocked': return t('settings.aiServerError', { status: error instanceof LlmError ? error.status : 0 });
     default: return t('settings.aiUnreachable');
   }
-}
-
-function programGenresStatus(): Safe {
-  const text = ProgramGenres.statusText();
-  return html`<div class="settings-item-hint" id="ai-program-genres-status"
-                   data-key="ai-program-genres-status"${raw(text ? '' : ' hidden')}>${text}</div>`;
-}
-
-function aiUsageText(): string {
-  const usage = LlmService.usageToday();
-  let requests = 0;
-  let tokens = 0;
-  Object.keys(usage.features).forEach((id) => {
-    requests += usage.features[id].requests;
-    tokens += usage.features[id].inputTokens + usage.features[id].outputTokens;
-  });
-  return t('settings.aiUsageToday', { requests: formatNumber(requests), tokens: formatNumber(tokens) });
 }
 
 function settingsNavItem(category: typeof SETTINGS_CATEGORIES[number], active: boolean): Safe {
@@ -457,61 +397,6 @@ export function liveCategoriesButtonContent(
     ? html`<em class="xtream-live-categories-new">${tp('liveCategories.newBadge', fresh)}</em>` : ''}`;
 }
 
-/** One editable Xtream account: its fields grouped in a card
- *  keyed by the entry's stable id. Untrusted values interpolate through `html`. */
-function xtreamCard(pl: Partial<PlaylistEntry>) {
-  const liveOutput = normalizeXtreamLiveOutputPreference(pl.xtream?.liveOutput);
-  const enabled = pl.enabled !== false;
-  const key = `xtream:${pl.id || ''}`;
-  return html`
-    <div class="xtream-card ${enabled ? '' : 'source-disabled'}"
-         data-key="${key}" data-id="${pl.id || ''}" data-source-entry>
-      <div class="xtream-fields">
-        <div class="settings-field">
-          <label>${t('settings.label')}</label>
-          <input type="text" class="settings-input xtream-name" data-focusable data-key="${key}:name"
-                 aria-label="${t('settings.accountLabel')}" placeholder="${t('settings.myProvider')}" value="${pl.name || ''}">
-        </div>
-        <div class="settings-field wide">
-          <label>${t('settings.serverUrl')}</label>
-          <input type="url" class="settings-input xtream-url" data-focusable data-key="${key}:url"
-                 aria-label="${t('settings.serverUrl')}" placeholder="http://host:port" value="${pl.url || ''}">
-        </div>
-        <div class="settings-field">
-          <label>${t('settings.username')}</label>
-          <input type="text" class="settings-input xtream-username" data-focusable data-key="${key}:username"
-                 aria-label="${t('settings.username')}" placeholder="username" value="${pl.xtream?.username || ''}">
-        </div>
-        <div class="settings-field">
-          <label>${t('settings.password')}</label>
-          <input type="password" class="settings-input xtream-password" data-focusable data-key="${key}:password"
-                 aria-label="${t('settings.password')}" placeholder="password" value="${pl.xtream?.password || ''}">
-        </div>
-        <div class="settings-field xtream-output">
-          <label>${t('settings.streamFormat')}</label>
-          ${dropdown(`xtream-output-${pl.id || ''}`, [
-            { value: 'ts', label: t('settings.streamFormatTs') },
-            { value: 'm3u8', label: t('settings.streamFormatHls') },
-            { value: 'auto', label: t('settings.streamFormatAuto') },
-          ], liveOutput)}
-        </div>
-      </div>
-      <div class="xtream-card-foot">
-        ${sourceToggle(enabled, `${key}:toggle`)}
-        <button class="btn btn-secondary check-xtream" data-focusable
-                data-key="${key}:check">${t('settings.check')}</button>
-        <button class="btn btn-secondary xtream-live-categories" data-focusable
-                data-key="${key}:categories">${liveCategoriesButtonContent(
-          normalizeLiveCategoryFilter(pl.xtream?.liveCategories),
-          pl.id ? StorageService.getLiveCategorySnapshot(pl.id) : null,
-        )}</button>
-        <button class="btn btn-danger remove-xtream" data-focusable
-                data-key="${key}:remove">${t('common.remove')}</button>
-        <div class="xtream-status"></div>
-      </div>
-    </div>`;
-}
-
 function manualEpgSourceRow(
   source: ManualEpgSource,
   playlists: EpgScopePlaylist[],
@@ -579,16 +464,6 @@ function manualEpgScopeButtons(
       `)}`;
 }
 
-/** "expires 2026-08-01" (UTC) or "never expires" for a unix-seconds expiry. */
-function formatExpiry(expiresAt: number | null): string {
-  if (expiresAt === null) return t('settings.neverExpires');
-  const d = new Date(expiresAt * 1000);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return t('settings.expires', {
-    date: `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}`,
-  });
-}
-
 /** What the app does after Settings closes: reload = re-fetch playlist/EPG;
  *  apply = re-render for display-only changes; reset = erase local app data;
  *  edit-channels = open the channel list in edit mode; cancel = discard. */
@@ -632,16 +507,7 @@ export class Settings {
   private epgOffsets: Record<string, number> = {};
   private storedEpgOffsets: Record<string, number> = {};
   private confirmationPrompt = new ConfirmationPrompt('prompt.settings');
-  private liveCategoryPicker = new LiveCategoryPicker();
   private themeEditor = new ThemeEditor();
-  // Picker results waiting for Save, per card id; `account` ties each to the
-  // server and username it was chosen for.
-  private pendingLiveCategories = new Map<string, {
-    filter: XtreamLiveCategoryFilter | undefined;
-    account: string;
-    catalogIds: string[];
-    reviewed: XtreamLiveCategorySnapshot;
-  }>();
   private watchlistAccount: PlaylistEntry | null = null;
   private ignoreCategoryScroll = false;
   private categoryScrollFrame: number | null = null;
@@ -875,21 +741,15 @@ export class Settings {
     this.aiContextChosen = false;
     this.aiTesting = false;
     this.aiRender++;
-    this.pendingLiveCategories.clear();
     const allPlaylists = StorageService.getPlaylists();
     const playlists = allPlaylists.filter(pl => pl.source !== 'upload' && pl.source !== 'xtream');
-    const accounts = allPlaylists.filter(pl => pl.source === 'xtream');
-    const enabledAccounts = accounts.filter(isSourceEnabled);
-    const selectedAccountId = StorageService.getSelectedXtreamAccountId();
-    this.watchlistAccount = enabledAccounts.find((account) => account.id === selectedAccountId)
-      ?? enabledAccounts[0] ?? null;
+    this.watchlistAccount = StorageService.getAnimeVerse() ? ANIMEVERSE : null;
     const uploads = allPlaylists.filter(pl => pl.source === 'upload');
     const manualEpgSources = StorageService.getManualEpgSources();
     this.storedEpgOffsets = StorageService.getEpgOffsets();
     this.epgOffsets = { ...this.storedEpgOffsets };
     const epgSources = this.epgSources(manualEpgSources, allPlaylists);
     const autoPlay = StorageService.getAutoPlay();
-    const livePreview = StorageService.getLivePreview();
     const channelCycleMode = StorageService.getChannelCycleMode();
     const videoQuality = StorageService.getVideoQuality();
     const showHidden = StorageService.getShowHiddenChannels();
@@ -897,7 +757,6 @@ export class Settings {
     const guideLayout = StorageService.getGuideLayout();
     const tzOffset = StorageService.getEpgTzOffset();
     const os = StorageService.getOnlineSubtitleConfig();
-    const ai = StorageService.getLlmConfig();
     this.renderedSubtitleLanguage = os.preferredLanguage;
     const theme = StorageService.getTheme();
     this.selectedTheme = theme;
@@ -911,7 +770,6 @@ export class Settings {
     const animationMode = StorageService.getAnimationMode();
     const playlistRefreshHours = StorageService.getPlaylistRefreshIntervalHours();
     const epgRefreshHours = StorageService.getEpgRefreshIntervalHours();
-    const xtreamCatalogRefreshHours = StorageService.getXtreamCatalogRefreshIntervalHours();
     const overlayStyles = OVERLAY_STYLES.map(option => ({
       value: option.value,
       label: t(option.value === 'dark' ? 'settings.overlayDark' : 'settings.overlayFrosted'),
@@ -984,21 +842,6 @@ export class Settings {
             </div>
 
             <div class="settings-category" id="settings-sources" data-settings-category="sources">
-              <div class="settings-section">
-                <h3 class="settings-section-title">${t('settings.xtreamAccount')}</h3>
-                <div class="xtream-entries" id="xtream-entries">
-                  ${accounts.length
-                    ? html`${accounts.map((pl) => xtreamCard(pl))}`
-                    : emptyHint('xtream-empty', t('settings.noXtream'))}
-                </div>
-                <button class="btn btn-primary" data-focusable data-key="add-xtream" id="add-xtream">${t('settings.addXtream')}</button>
-                <div class="settings-item-hint">
-                  <strong>${t('settings.streamFormat')}:</strong> ${t('settings.streamFormatHint')}
-                </div>
-                <div class="settings-item-hint">
-                  <strong>${t('liveCategories.title')}:</strong> ${t('liveCategories.settingsHint')}
-                </div>
-              </div>
 
               <div class="settings-section">
                 <h3 class="settings-section-title">${t('settings.playlists')}</h3>
@@ -1008,6 +851,11 @@ export class Settings {
                     : emptyHint('playlist-empty', t('settings.noPlaylists'))}
                 </div>
                 <button class="btn btn-primary" data-focusable data-key="add-playlist" id="add-playlist">${t('settings.addPlaylist')}</button>
+              </div>
+
+              <div class="settings-section">
+                <h3 class="settings-section-title">${ANIMEVERSE.name}</h3>
+                ${toggleGroup('animeverse-source', [{ value: 'on', label: t('settings.on') }, { value: 'off', label: t('settings.off') }], StorageService.getAnimeVerse() ? 'on' : 'off')}
               </div>
 
               <div class="settings-section">
@@ -1132,11 +980,7 @@ export class Settings {
                   <div class="settings-item-title">${t('settings.autoPlay')}</div>
                   ${toggleGroup('auto-play', [{ value: 'on', label: t('settings.on') }, { value: 'off', label: t('settings.off') }], autoPlay ? 'on' : 'off')}
                 </div>
-                <div class="settings-item">
-                  <div class="settings-item-title">${t('settings.livePreview')}</div>
-                  ${toggleGroup('live-preview-setting', [{ value: 'on', label: t('settings.on') }, { value: 'off', label: t('settings.off') }], livePreview ? 'on' : 'off')}
-                  <div class="settings-item-hint">${t('settings.livePreviewHint')}</div>
-                </div>
+
                 <div class="settings-item">
                   <div class="settings-item-title">${t('settings.channelCycleMode')}</div>
                   ${toggleGroup('channel-cycle-mode', [
@@ -1148,117 +992,7 @@ export class Settings {
               </div>
             </div>
 
-            <div class="settings-category" id="settings-subtitles" data-settings-category="subtitles">
-              <div class="settings-section">
-                <h3 class="settings-section-title">${t('settings.onlineSubtitles')}</h3>
-                <div class="settings-item">
-                  <div class="settings-item-title">${t('settings.preferredSubtitle')}</div>
-                  ${dropdown('os-pref-lang', subtitleLanguages(), os.preferredLanguage)}
-                </div>
-                <div class="settings-row">
-                  <div class="settings-field wide">
-                    <label><span class="settings-domain">SubDL.com</span> ${t('settings.apiKey')}</label>
-                    <input type="text" class="settings-input" data-focusable data-key="subdl-key" id="subdl-key"
-                           value="${os.subdl.apiKey}" placeholder="api_key">
-                  </div>
-                </div>
-                <div class="settings-row">
-                  <div class="settings-field wide">
-                    <label><span class="settings-domain">Assrt.net</span> ${t('settings.assrtToken')}</label>
-                    <input type="text" class="settings-input" data-focusable data-key="assrt-key" id="assrt-key"
-                           value="${os.assrt.apiKey}" placeholder="token">
-                    <div class="settings-item-hint">${t('settings.assrtDescription')}</div>
-                  </div>
-                </div>
-                <div class="settings-row">
-                  <div class="settings-field">
-                    <label><span class="settings-domain">OpenSubtitles.com</span> ${t('settings.apiKey')}</label>
-                    <input type="text" class="settings-input" data-focusable data-key="os-key" id="os-key"
-                           value="${os.opensubtitles.apiKey}" placeholder="api_key">
-                  </div>
-                  <div class="settings-field">
-                    <label>${t('settings.username')}</label>
-                    <input type="text" class="settings-input" data-focusable data-key="os-user" id="os-user"
-                           value="${os.opensubtitles.username}" placeholder="username">
-                  </div>
-                  <div class="settings-field">
-                    <label>${t('settings.password')}</label>
-                    <input type="password" class="settings-input" data-focusable data-key="os-pass" id="os-pass"
-                           value="${os.opensubtitles.password}" placeholder="password">
-                  </div>
-                </div>
-              </div>
-            </div>
 
-            <div class="settings-category" id="settings-ai" data-settings-category="ai">
-              <div class="settings-section">
-                <h3 class="settings-section-title">${t('settings.ai')}</h3>
-                <div class="settings-item-hint ai-intro">${t('settings.aiIntro')}</div>
-                <div class="settings-item">
-                  <div class="settings-item-title">${t('settings.aiUse')}</div>
-                  ${toggleGroup('ai-enabled', [{ value: 'on', label: t('settings.on') }, { value: 'off', label: t('settings.off') }], ai.enabled ? 'on' : 'off')}
-                  <div class="settings-item-hint">${t('settings.aiPrivacyHint')}</div>
-                </div>
-                <div class="settings-row">
-                  <div class="settings-field wide">
-                    <label>${t('settings.serverUrl')}</label>
-                    <input type="url" class="settings-input" data-focusable data-key="ai-base-url" id="ai-base-url"
-                           value="${ai.baseUrl}" placeholder="http://192.168.1.10:8080/v1">
-                    <div class="settings-item-hint">${t('settings.aiServerHint')}</div>
-                  </div>
-                </div>
-                <div class="settings-row">
-                  <div class="settings-field">
-                    <label>${t('settings.apiKey')}</label>
-                    <input type="text" class="settings-input" data-focusable data-key="ai-api-key" id="ai-api-key"
-                           value="${ai.apiKey}" placeholder="api_key">
-                  </div>
-                  <div class="settings-field">
-                    <label>${t('settings.aiModel')}</label>
-                    <input type="text" class="settings-input" data-focusable data-key="ai-model" id="ai-model"
-                           value="${ai.model}">
-                  </div>
-                </div>
-                <div class="settings-row">
-                  <div class="settings-field wide">
-                    <label>${t('settings.aiExtraHeaders')}</label>
-                    <input type="text" class="settings-input" data-focusable data-key="ai-extra-headers" id="ai-extra-headers"
-                           value="${ai.extraHeaders}" placeholder="api-key: value">
-                    <div class="settings-item-hint">${t('settings.aiExtraHeadersHint')}</div>
-                  </div>
-                </div>
-                <div class="settings-row ai-test-row">
-                  <button class="btn btn-secondary" data-focusable data-key="ai-test-connection" id="ai-test-connection">${t('settings.aiTestConnection')}</button>
-                  <div class="ai-status" id="ai-status" data-key="ai-status"></div>
-                </div>
-                <div class="settings-item">
-                  <div class="settings-item-title">${t('settings.aiContextSize')}</div>
-                  ${dropdown('ai-context-size', aiCountOptions(AI_CONTEXT_SIZES, effectiveContextTokens(ai), false), String(effectiveContextTokens(ai)))}
-                  <div class="settings-item-hint">${t('settings.aiContextSizeHint')}</div>
-                </div>
-                <div class="settings-item">
-                  <div class="settings-item-title">${t('settings.aiDailyRequestLimit')}</div>
-                  ${dropdown('ai-daily-requests', aiCountOptions(AI_REQUEST_LIMITS, ai.dailyRequestCap, true), String(ai.dailyRequestCap))}
-                </div>
-                <div class="settings-item">
-                  <div class="settings-item-title">${t('settings.aiDailyTokenLimit')}</div>
-                  ${dropdown('ai-daily-tokens', aiCountOptions(AI_TOKEN_LIMITS, ai.dailyTokenCap, true), String(ai.dailyTokenCap))}
-                  <div class="settings-item-hint">${t('settings.aiLimitsHint')}</div>
-                  <div class="settings-item-hint" id="ai-usage">${aiUsageText()}</div>
-                </div>
-                <div class="settings-item">
-                  <div class="settings-item-title">${t('settings.aiSearchExpansion')}</div>
-                  ${toggleGroup('ai-search-expansion', [{ value: 'on', label: t('settings.on') }, { value: 'off', label: t('settings.off') }], ai.features[SEARCH_EXPANSION_FEATURE] === true ? 'on' : 'off')}
-                  <div class="settings-item-hint">${t('settings.aiSearchExpansionHint')}</div>
-                </div>
-                <div class="settings-item">
-                  <div class="settings-item-title">${t('settings.aiProgramGenres')}</div>
-                  ${toggleGroup('ai-program-genres', [{ value: 'on', label: t('settings.on') }, { value: 'off', label: t('settings.off') }], ai.features[PROGRAM_GENRES_FEATURE] === true ? 'on' : 'off')}
-                  <div class="settings-item-hint">${t('settings.aiProgramGenresHint')}</div>
-                  ${programGenresStatus()}
-                </div>
-              </div>
-            </div>
 
             <div class="settings-category" id="settings-advanced"
                  data-settings-category="advanced">
@@ -1380,24 +1114,7 @@ export class Settings {
                     )}
                     </div>
                   </div>
-                  ${enabledAccounts.length ? html`
-                    <div class="settings-advanced-row" data-key="xtream-catalog-refresh-row">
-                      <div class="settings-advanced-group" aria-hidden="true"></div>
-                      <div class="settings-advanced-description">
-                        <div class="settings-item-title">${t('settings.xtreamCatalogRefreshInterval')}</div>
-                        <div class="settings-item-hint">${t('settings.xtreamCatalogRefreshHint', {
-                          action: t('settings.refreshAll'),
-                        })}</div>
-                      </div>
-                      <div class="settings-advanced-control">
-                      ${dropdown(
-                        'xtream-catalog-refresh-interval',
-                        xtreamCatalogRefreshIntervalOptions(),
-                        String(xtreamCatalogRefreshHours),
-                      )}
-                      </div>
-                    </div>
-                  ` : ''}
+
                 </div>
               </div>
             </div>
@@ -1746,16 +1463,8 @@ export class Settings {
       this.moveManualEpgSource(el, 1);
     } else if (el.classList.contains('epg-scope-option')) {
       this.toggleManualEpgScope(el);
-    } else if (el.id === 'add-xtream') {
-      this.addXtreamEntry();
-    } else if (el.classList.contains('remove-xtream')) {
-      this.authorizeSourceRemoval(this.sourceId(el), () => this.removeXtreamEntry(el));
-    } else if (el.classList.contains('check-xtream')) {
-      void this.checkXtreamAccount(el);
     } else if (el.id === 'ai-test-connection') {
       void this.testAiConnection();
-    } else if (el.classList.contains('xtream-live-categories')) {
-      this.openLiveCategories(el);
     } else if (el.classList.contains('source-toggle')) {
       if (el.dataset.enabled === 'true') {
         this.authorizeSourceRemoval(this.sourceId(el), () => this.toggleSource(el), true);
@@ -2108,12 +1817,11 @@ export class Settings {
   }
 
   get isPromptVisible(): boolean {
-    return this.confirmationPrompt.visible || this.liveCategoryPicker.visible || this.themeEditor.visible;
+    return this.confirmationPrompt.visible || this.themeEditor.visible;
   }
 
   dismissPrompt(): void {
     this.confirmationPrompt.hide();
-    this.liveCategoryPicker.hide();
     this.themeEditor.hide();
   }
 
@@ -2759,13 +2467,6 @@ export class Settings {
         url: row.querySelector<HTMLInputElement>('.playlist-url')?.value.trim() ?? '',
       }))
       .filter(playlist => playlist.id !== '');
-    const accounts = $$('#xtream-entries .xtream-card', this.container)
-      .map(card => ({
-        id: card.dataset.id ?? '',
-        name: card.querySelector<HTMLInputElement>('.xtream-name')?.value.trim() ?? '',
-        url: card.querySelector<HTMLInputElement>('.xtream-url')?.value.trim() ?? '',
-      }))
-      .filter(account => account.id !== '');
     const uploads = StorageService.getPlaylists()
       .filter(playlist => playlist.source === 'upload')
       .map(playlist => ({
@@ -2773,7 +2474,7 @@ export class Settings {
         name: playlist.name,
         url: playlist.url,
       }));
-    return [...playlists, ...accounts, ...uploads];
+    return [...playlists, ...uploads];
   }
 
   private refreshManualEpgScopes(): void {
@@ -2919,35 +2620,6 @@ export class Settings {
     this.nav.focusFirst();
   }
 
-  private addXtreamEntry(): void {
-    const entries = $('#xtream-entries', this.container);
-    if (!entries) return;
-    entries.querySelector('.empty-hint')?.remove();
-
-    // The seeded id gives morph/save a stable key from the moment it's created.
-    const card = appendRendered(entries, xtreamCard({ id: genPlaylistId() }));
-    if (!card) return;
-    this.refreshManualEpgScopes();
-
-    const firstInput = card.querySelector<HTMLInputElement>('input');
-    if (firstInput) {
-      this.nav.focus(firstInput);
-      firstInput.focus();
-    }
-  }
-
-  private removeXtreamEntry(removeBtn: HTMLElement): void {
-    const entries = $('#xtream-entries', this.container);
-    if (!entries) return;
-    // Remove the card the clicked button sits in (closest), independent of order.
-    removeBtn.closest('.xtream-card')?.remove();
-    if (entries.querySelectorAll('.xtream-card').length === 0) {
-      appendRendered(entries, emptyHint('xtream-empty', t('settings.noXtream')));
-    }
-    this.refreshManualEpgScopes();
-    this.nav.focusFirst();
-  }
-
   private toggleSource(button: HTMLElement): void {
     const enabled = button.dataset.enabled !== 'true';
     button.dataset.enabled = enabled ? 'true' : 'false';
@@ -3077,6 +2749,52 @@ export class Settings {
     this.followDefaultContext();
   }
 
+
+
+  private async testAiConnection(): Promise<void> {
+    if (this.aiTesting) return;
+    let config = this.aiFormConfig();
+    if (!normalizeBaseUrl(config.baseUrl)) {
+      this.setAiStatus(t('settings.aiEnterServer'), 'err');
+      return;
+    }
+    this.aiTesting = true;
+    this.aiTested = null;
+    const render = this.aiRender;
+    this.setAiTestEnabled(false);
+    this.setAiStatus(t('settings.checking'), '');
+    try {
+      if (!config.model.trim()) {
+        // A server serving one model needs no model typed.
+        const models = await LlmService.listModels(config);
+        if (render !== this.aiRender) return;
+        const model = $('#ai-model', this.container) as HTMLInputElement | null;
+        if (models.length !== 1 || !model) {
+          this.setAiStatus(t('settings.aiEnterServer'), 'err');
+          return;
+        }
+        model.value = models[0];
+        config = this.aiFormConfig();
+      }
+      const report = await LlmService.testConnection(config);
+      if (render !== this.aiRender) return;
+      this.aiTested = report.capabilities;
+      this.applyReportedContext(report.contextTokens);
+      this.aiDetectedFor = endpointSignature(config);
+      // A reply passed the probe, so the model works even when /models names it differently.
+      this.setAiStatus(report.models.length
+        ? tp('settings.aiConnectedModels', report.models.length)
+        : t('settings.aiConnected'), 'ok');
+    } catch (error) {
+      if (render === this.aiRender) this.setAiStatus(aiFailureText(error), 'err');
+    } finally {
+      if (render === this.aiRender) {
+        this.aiTesting = false;
+        this.setAiTestEnabled(true);
+      }
+    }
+  }
+
   private aiFormConfig(): LlmConfig {
     this.forgetStaleDetection();
     const stored = StorageService.getLlmConfig();
@@ -3189,209 +2907,6 @@ export class Settings {
     if (best <= current || untouched) this.aiDetectedContext = best;
   }
 
-  private async testAiConnection(): Promise<void> {
-    if (this.aiTesting) return;
-    let config = this.aiFormConfig();
-    if (!normalizeBaseUrl(config.baseUrl)) {
-      this.setAiStatus(t('settings.aiEnterServer'), 'err');
-      return;
-    }
-    this.aiTesting = true;
-    this.aiTested = null;
-    const render = this.aiRender;
-    this.setAiTestEnabled(false);
-    this.setAiStatus(t('settings.checking'), '');
-    try {
-      if (!config.model.trim()) {
-        // A server serving one model needs no model typed.
-        const models = await LlmService.listModels(config);
-        if (render !== this.aiRender) return;
-        const model = $('#ai-model', this.container) as HTMLInputElement | null;
-        if (models.length !== 1 || !model) {
-          this.setAiStatus(t('settings.aiEnterServer'), 'err');
-          return;
-        }
-        model.value = models[0];
-        config = this.aiFormConfig();
-      }
-      const report = await LlmService.testConnection(config);
-      if (render !== this.aiRender) return;
-      this.aiTested = report.capabilities;
-      this.applyReportedContext(report.contextTokens);
-      this.aiDetectedFor = endpointSignature(config);
-      // A reply passed the probe, so the model works even when /models names it differently.
-      this.setAiStatus(report.models.length
-        ? tp('settings.aiConnectedModels', report.models.length)
-        : t('settings.aiConnected'), 'ok');
-    } catch (error) {
-      if (render === this.aiRender) this.setAiStatus(aiFailureText(error), 'err');
-    } finally {
-      if (render === this.aiRender) {
-        this.aiTesting = false;
-        this.setAiTestEnabled(true);
-      }
-      const usage = $('#ai-usage', this.container);
-      if (usage) usage.textContent = aiUsageText();
-    }
-  }
-
-  /**
-   * Verify a card's current (unsaved) credentials via get_account_info and show
-   * the result inline, so the user can confirm before saving. Re-resolves the
-   * status node after the await in case the view re-rendered, and never blocks
-   * the rest of the form.
-   */
-  private async checkXtreamAccount(btn: HTMLElement): Promise<void> {
-    const card = btn.closest<HTMLElement>('.xtream-card');
-    if (!card) return;
-    const id = card.dataset.id || '';
-    const url = card.querySelector<HTMLInputElement>('.xtream-url')!.value.trim();
-    const username = card.querySelector<HTMLInputElement>('.xtream-username')!.value.trim();
-    const password = card.querySelector<HTMLInputElement>('.xtream-password')!.value;
-    if (!url || !username || !password) {
-      this.setXtreamStatus(id, html`${t('settings.enterCredentials')}`, 'err');
-      return;
-    }
-
-    this.setXtreamStatus(id, html`${t('settings.checking')}`, '');
-    const info = await createXtreamClient({ baseUrl: url, username, password }).getAccountInfo();
-    if (!info) {
-      log.warn(
-        'Xtream verify failed — server unreachable or non-JSON',
-        'event=xtream.verify.failed',
-        'reason=request_failed',
-      );
-      this.setXtreamStatus(id, html`${t('settings.verifyFailed')}`, 'err');
-      return;
-    }
-    if (!info.auth) {
-      log.warn(
-        'Xtream verify rejected — credentials not accepted (auth 0)',
-        'event=xtream.verify.rejected',
-        'reason=credentials',
-      );
-      this.setXtreamStatus(id, html`${t('settings.loginFailed')}`, 'err');
-      return;
-    }
-    const status = info.status || t('settings.active');
-    log.info('Xtream verify OK —', status, '| expires', formatExpiry(info.expiresAt),
-      '|', info.activeConnections + '/' + info.maxConnections, 'connections');
-    this.setXtreamStatus(
-      id,
-      html`${status} \u00b7 ${formatExpiry(info.expiresAt)} \u00b7 ${t('settings.connections', {
-        active: info.activeConnections,
-        max: info.maxConnections,
-      })}`,
-      'ok',
-    );
-  }
-
-  private cardAccount(card: HTMLElement): { url: string; username: string; password: string; key: string } {
-    const url = normalizeXtreamBaseUrl(card.querySelector<HTMLInputElement>('.xtream-url')!.value.trim());
-    const username = card.querySelector<HTMLInputElement>('.xtream-username')!.value.trim();
-    const password = card.querySelector<HTMLInputElement>('.xtream-password')!.value;
-    return { url, username, password, key: `${url}|${username}` };
-  }
-
-  private storedAccountMatches(id: string, key: string): PlaylistEntry | undefined {
-    return StorageService.getPlaylists().find(pl => pl.id === id && pl.source === 'xtream'
-      && `${normalizeXtreamBaseUrl(pl.url)}|${pl.xtream?.username ?? ''}` === key);
-  }
-
-  /** The card's filter as it stands: a picker result for the same account,
-   *  else the saved one while the server and username are unchanged. */
-  private cardLiveCategories(id: string, key: string): XtreamLiveCategoryFilter | undefined {
-    const pending = this.pendingLiveCategories.get(id);
-    if (pending && pending.account === key) return pending.filter;
-    return normalizeLiveCategoryFilter(this.storedAccountMatches(id, key)?.xtream?.liveCategories);
-  }
-
-  private openLiveCategories(btn: HTMLElement): void {
-    const card = btn.closest<HTMLElement>('.xtream-card');
-    if (!card) return;
-    const id = card.dataset.id || '';
-    const account = this.cardAccount(card);
-    if (!account.url || !account.username || !account.password) {
-      this.setXtreamStatus(id, html`${t('settings.enterCredentials')}`, 'err');
-      return;
-    }
-    const stored = this.storedAccountMatches(id, account.key);
-    const snapshot = stored ? StorageService.getLiveCategorySnapshot(id) : null;
-    const name = card.querySelector<HTMLInputElement>('.xtream-name')!.value.trim()
-      || account.url.replace(/^https?:\/\//i, '');
-    const client = createXtreamClient({
-      baseUrl: account.url,
-      username: account.username,
-      password: account.password,
-    });
-    const restoreFocus = (): void => {
-      const target = this.container.querySelector<HTMLElement>(
-        `#xtream-entries .xtream-card[data-id="${id}"] .xtream-live-categories`,
-      );
-      if (target) this.nav.focus(target);
-    };
-    this.liveCategoryPicker.open({
-      accountId: id,
-      accountName: name,
-      accounts: this.liveCategoryAccounts(),
-      onSwitch: nextId => {
-        const next = this.container.querySelector<HTMLElement>(
-          `#xtream-entries .xtream-card[data-id="${nextId}"] .xtream-live-categories`,
-        );
-        if (next) this.openLiveCategories(next);
-      },
-      filter: this.cardLiveCategories(id, account.key),
-      snapshot,
-      loadCategories: signal => client.getLiveCategories(signal),
-      onDone: (filter, categories) => {
-        const catalogIds = categories.map(category => category.id);
-        const counts: Record<string, number> = {};
-        for (const catalogId of catalogIds) {
-          if (snapshot && snapshot.counts[catalogId] !== undefined) counts[catalogId] = snapshot.counts[catalogId];
-        }
-        const reviewed: XtreamLiveCategorySnapshot = {
-          knownIds: Array.from(new Set(catalogIds)),
-          announcedIds: [],
-          counts,
-        };
-        this.pendingLiveCategories.set(id, { filter, account: account.key, catalogIds, reviewed });
-        // A re-pointed or unsaved account gets its snapshot only once Save succeeds.
-        if (stored) StorageService.setLiveCategorySnapshot(id, reviewed);
-        log.info('Live categories chosen', 'event=xtream.category_filter.picked',
-          `mode=${filter ? filter.mode : 'all'}`, `categories=${String(filter ? filter.ids.length : 0)}`,
-          `total=${String(catalogIds.length)}`);
-        const target = this.container.querySelector<HTMLElement>(
-          `#xtream-entries .xtream-card[data-id="${id}"] .xtream-live-categories`,
-        );
-        if (target) morph(target, liveCategoriesButtonContent(filter, reviewed, catalogIds));
-        restoreFocus();
-      },
-      onCancel: restoreFocus,
-    });
-  }
-
-  /** Saved or unsaved account cards whose credentials are filled in. */
-  private liveCategoryAccounts(): PlaylistEntry[] {
-    return ($$('#xtream-entries .xtream-card', this.container) as HTMLElement[])
-      .filter(card => !!card.dataset.id)
-      .map(card => ({ card, account: this.cardAccount(card) }))
-      .filter(({ account }) => account.url && account.username && account.password)
-      .map(({ card, account }) => ({
-        id: card.dataset.id!,
-        name: card.querySelector<HTMLInputElement>('.xtream-name')!.value.trim()
-          || account.url.replace(/^https?:\/\//i, ''),
-        url: account.url,
-        source: 'xtream' as const,
-      }));
-  }
-
-  private setXtreamStatus(id: string, content: Safe, cls: '' | 'ok' | 'err'): void {
-    const el = $(`#xtream-entries .xtream-card[data-id="${id}"] .xtream-status`, this.container);
-    if (!el) return;
-    el.className = 'xtream-status' + (cls ? ` ${cls}` : '');
-    morph(el, content);
-  }
-
   private save(): void {
     // Read row-by-row so each row's stable id (data-id) is preserved; a row
     // added before this build has none, so mint one.
@@ -3414,43 +2929,6 @@ export class Settings {
       ));
     }
 
-    // Xtream accounts derive their get.php/xmltv.php URLs from these credentials
-    // at load time; the base URL is normalized so a bare host still resolves.
-    const accounts: PlaylistEntry[] = [];
-    const reviewedSnapshots: [string, XtreamLiveCategorySnapshot][] = [];
-    const cards = $$('#xtream-entries .xtream-card', this.container) as HTMLElement[];
-    for (const card of cards) {
-      const rawUrl = card.querySelector<HTMLInputElement>('.xtream-url')!.value.trim();
-      const username = card.querySelector<HTMLInputElement>('.xtream-username')!.value.trim();
-      const password = card.querySelector<HTMLInputElement>('.xtream-password')!.value;
-      if (!rawUrl || !username || !password) continue;
-      const base = normalizeXtreamBaseUrl(rawUrl);
-      const name = card.querySelector<HTMLInputElement>('.xtream-name')!.value.trim();
-      const liveOutput = normalizeXtreamLiveOutputPreference(
-        card.querySelector<HTMLElement>('.xtream-output .dropdown')!.dataset.value,
-      );
-      const id = card.dataset.id || genPlaylistId();
-      const xtream: NonNullable<PlaylistEntry['xtream']> = { username, password, liveOutput };
-      const accountKey = `${base}|${username}`;
-      const liveCategories = this.cardLiveCategories(id, accountKey);
-      if (liveCategories) xtream.liveCategories = liveCategories;
-      const pendingReview = this.pendingLiveCategories.get(id);
-      if (pendingReview && pendingReview.account === accountKey) reviewedSnapshots.push([id, pendingReview.reviewed]);
-      const entry: PlaylistEntry = {
-        id,
-        name: name || base.replace(/^https?:\/\//i, ''),
-        url: base,
-        source: 'xtream',
-        xtream,
-      };
-      accounts.push(withEnabledState(
-        entry,
-        card.querySelector<HTMLElement>('.source-toggle')?.dataset.enabled !== 'false',
-      ));
-    }
-
-    const nonUpload = [...playlists, ...accounts];
-
     // Preserve auto-managed uploaded playlists (not shown in the editors above).
     const stored = StorageService.getPlaylists();
     const uploads = stored.filter(pl => pl.source === 'upload').map((playlist) => {
@@ -3459,7 +2937,7 @@ export class Settings {
       );
       return withEnabledState(playlist, toggle?.dataset.enabled !== 'false');
     });
-    const nextSources = [...nonUpload, ...uploads];
+    const nextSources = [...playlists, ...uploads];
     const manualEpgSources = this.manualEpgSourcesFromEditor(
       new Set(nextSources.map(source => source.id)),
     );
@@ -3481,21 +2959,17 @@ export class Settings {
       return;
     }
 
-    // A re-pointed account loses its old snapshot on save; keep the one its picker just reviewed.
-    if (StorageService.setPlaylists(nextSources)) {
-      for (const [reviewedId, reviewed] of reviewedSnapshots) {
-        StorageService.setLiveCategorySnapshot(reviewedId, reviewed);
-      }
-    }
+    StorageService.setPlaylists(nextSources);
 
     const previousManualEpgSources = StorageService.getManualEpgSources();
     StorageService.setManualEpgSources(manualEpgSources);
 
+    const previousAnimeVerse = StorageService.getAnimeVerse();
+    const animeVerseBtn = $('#animeverse-source .toggle-option.active', this.container);
+    if (animeVerseBtn) StorageService.setAnimeVerse(animeVerseBtn.dataset.value === 'on');
+
     const autoPlayBtn = $('#auto-play .toggle-option.active', this.container);
     if (autoPlayBtn) StorageService.setAutoPlay(autoPlayBtn.dataset.value === 'on');
-
-    const livePreviewBtn = $('#live-preview-setting .toggle-option.active', this.container);
-    if (livePreviewBtn) StorageService.setLivePreview(livePreviewBtn.dataset.value === 'on');
 
     const channelCycleBtn = $('#channel-cycle-mode .toggle-option.active', this.container);
     if (channelCycleBtn?.dataset.value) {
@@ -3586,33 +3060,6 @@ export class Settings {
     );
     StorageService.setEpgRefreshIntervalHours(epgRefreshHours);
 
-    const xtreamCatalogRefresh = $(
-      '#xtream-catalog-refresh-interval',
-      this.container,
-    ) as HTMLElement | null;
-    if (xtreamCatalogRefresh) {
-      StorageService.setXtreamCatalogRefreshIntervalHours(
-        Number(xtreamCatalogRefresh.dataset.value),
-      );
-    }
-
-    const prevOs = StorageService.getOnlineSubtitleConfig();
-    const osVal = (id: string) => ($(`#${id}`, this.container) as HTMLInputElement | null)?.value.trim() ?? '';
-    const sameCreds = osVal('os-key') === prevOs.opensubtitles.apiKey
-      && osVal('os-user') === prevOs.opensubtitles.username
-      && osVal('os-pass') === prevOs.opensubtitles.password;
-    StorageService.setOnlineSubtitleConfig({
-      preferredLanguage: ($('#os-pref-lang', this.container) as HTMLElement | null)?.dataset.value ?? '',
-      subdl: { apiKey: osVal('subdl-key') },
-      assrt: { apiKey: osVal('assrt-key') },
-      opensubtitles: {
-        apiKey: osVal('os-key'), username: osVal('os-user'), password: osVal('os-pass'),
-        token: sameCreds ? prevOs.opensubtitles.token : '',
-        tokenTs: sameCreds ? prevOs.opensubtitles.tokenTs : 0,
-      },
-    });
-
-    StorageService.setLlmConfig(this.aiFormConfig());
     // Turned on here: the first run starts now, as the prompt said.
     const genresWereOn = ProgramGenres.active;
     ProgramGenres.sync();
@@ -3629,14 +3076,11 @@ export class Settings {
         pl.name,
         pl.url,
         isSourceEnabled(pl),
-        pl.xtream?.username,
-        pl.xtream?.password,
-        pl.xtream ? normalizeXtreamLiveOutputPreference(pl.xtream.liveOutput) : '',
-        pl.xtream ? normalizeLiveCategoryFilter(pl.xtream.liveCategories) ?? null : null,
       ]));
     const offsetSig = (offsets: Record<string, number>) =>
       JSON.stringify(Object.keys(offsets).sort().map(url => [url, offsets[url]]));
-    const dataChanged = JSON.stringify(manualEpgSources)
+    const dataChanged = previousAnimeVerse !== StorageService.getAnimeVerse()
+      || JSON.stringify(manualEpgSources)
         !== JSON.stringify(previousManualEpgSources)
       || sig(stored) !== sig(nextSources)
       || offsetSig(this.storedEpgOffsets) !== offsetSig(this.epgOffsets);

@@ -282,7 +282,7 @@ describe('setup actions', () => {
     })).status).toBe(201);
     expect((await postAction({
       type: 'xtream', serverUrl: 'http://host', username: 'u1', password: 'p1',
-    })).status).toBe(201);
+    })).status).toBe(400);
     expect((await postAction({
       type: 'manual-epg-sources',
       sources: [
@@ -301,21 +301,14 @@ describe('setup actions', () => {
       preferredLanguage: '',
       subdlApiKey: 'k1',
       opensubtitles: { apiKey: 'k2', username: 'u2', password: 'p2' },
-    })).status).toBe(201);
+    })).status).toBe(400);
     expect((await postAction({
       type: 'ai', baseUrl: 'http://host:8080/v1', model: 'm1', apiKey: ' k3 ',
-    })).status).toBe(201);
+    })).status).toBe(400);
 
     const actions = await (await fetch(`${baseUrl}/setup-actions`)).json();
     expect(actions).toEqual([
       { id: expect.any(Number), type: 'playlist', name: 'Alpha', url: 'http://host/a.m3u' },
-      {
-        id: expect.any(Number),
-        type: 'xtream',
-        serverUrl: 'http://host',
-        username: 'u1',
-        password: 'p1',
-      },
       {
         id: expect.any(Number),
         type: 'manual-epg-sources',
@@ -330,20 +323,6 @@ describe('setup actions', () => {
         type: 'set-source-enabled',
         sourceId: 'u1',
         enabled: false,
-      },
-      {
-        id: expect.any(Number),
-        type: 'online-subtitles',
-        preferredLanguage: '',
-        subdlApiKey: 'k1',
-        opensubtitles: { apiKey: 'k2', username: 'u2', password: 'p2' },
-      },
-      {
-        id: expect.any(Number),
-        type: 'ai',
-        baseUrl: 'http://host:8080/v1',
-        model: 'm1',
-        apiKey: 'k3',
       },
     ]);
   });
@@ -390,12 +369,7 @@ describe('setup actions', () => {
     })).status).toBe(400);
   });
 
-  it('completes a scheme-less AI server address like the TV does', async () => {
-    expect((await postAction({
-      type: 'ai', baseUrl: 'localhost:11434/v1', model: 'm1',
-    })).status).toBe(201);
-    const actions = await (await fetch(`${baseUrl}/setup-actions`)).json();
-    expect(actions[actions.length - 1]).toMatchObject({ type: 'ai', baseUrl: 'http://localhost:11434/v1' });
+  it('rejects duplicate EPG URLs', async () => {
     expect((await postAction({
       type: 'manual-epg-sources',
       sources: [

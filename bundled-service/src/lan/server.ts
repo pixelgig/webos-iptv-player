@@ -199,7 +199,12 @@ export function startServer(
           return;
         }
         try {
-          const action = setupActions.add(parseSetupAction(JSON.parse(await readBody(req, 64 * 1024))));
+          const payload = parseSetupAction(JSON.parse(await readBody(req, 64 * 1024)));
+          if (payload.type === 'xtream' || payload.type === 'online-subtitles' || payload.type === 'ai') {
+            sendJson(res, 400, { error: 'Account and API credential setup is unavailable' });
+            return;
+          }
+          const action = setupActions.add(payload);
           try { onChange?.('setup-changed'); } catch (cbErr) {
             log.error('onChange callback threw:', cbErr);
           }

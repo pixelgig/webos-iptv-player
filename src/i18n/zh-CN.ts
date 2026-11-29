@@ -158,7 +158,7 @@ export const ZH_CN_MESSAGES = {
   'catalog.playFromStart': '从头播放',
   'catalog.watchTrailer': '观看预告片',
   'catalog.trailerPromptTitle': '在 YouTube 中观看？',
-  'catalog.trailerPromptMessage': '预告片将在 YouTube 应用中播放。看完后，请从主页重新打开 webOS IPTV Player 返回。',
+  'catalog.trailerPromptMessage': '预告片将在 YouTube 应用中播放。看完后，请从主页重新打开 Bankai 返回。',
   'catalog.openYoutube': '打开 YouTube',
   'catalog.trailerFailed': '无法打开 YouTube。',
   'catalog.addWatchlist': '加入稍后观看',

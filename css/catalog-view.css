@@ -644,3 +644,14 @@ button.detail-icon-btn.focused { box-shadow: none; }
   font-size: 22px;
   line-height: 1.4;
 }
+
+.catalog-entry-row {
+  display: flex;
+  align-items: center;
+}
+
+.catalog-source {
+  margin-left: 24px;
+}
+
+.catalog-compact .catalog-rails-spacer { height: 36px; }

@@ -164,7 +164,7 @@ export const EN_MESSAGES = {
   'catalog.playFromStart': 'Play from start',
   'catalog.watchTrailer': 'Watch trailer',
   'catalog.trailerPromptTitle': 'Watch on YouTube?',
-  'catalog.trailerPromptMessage': 'The trailer plays in the YouTube app. To come back afterward, open webOS IPTV Player again from the Home screen.',
+  'catalog.trailerPromptMessage': 'The trailer plays in the YouTube app. To come back afterward, open Bankai again from the Home screen.',
   'catalog.openYoutube': 'Open YouTube',
   'catalog.trailerFailed': "Couldn't open YouTube.",
   'catalog.addWatchlist': 'Add to Watchlist',

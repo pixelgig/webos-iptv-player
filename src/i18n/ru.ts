@@ -170,7 +170,7 @@ export const RU_MESSAGES = {
   'catalog.playFromStart': 'Смотреть сначала',
   'catalog.watchTrailer': 'Смотреть трейлер',
   'catalog.trailerPromptTitle': 'Смотреть на YouTube?',
-  'catalog.trailerPromptMessage': 'Трейлер откроется в приложении YouTube. Чтобы вернуться, снова откройте webOS IPTV Player с главного экрана.',
+  'catalog.trailerPromptMessage': 'Трейлер откроется в приложении YouTube. Чтобы вернуться, снова откройте Bankai с главного экрана.',
   'catalog.openYoutube': 'Открыть YouTube',
   'catalog.trailerFailed': 'Не удалось открыть YouTube.',
   'catalog.addWatchlist': 'Добавить в «Смотреть позже»',

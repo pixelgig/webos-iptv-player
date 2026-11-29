@@ -1,6 +1,7 @@
 import './polyfills';
 import './engine-quirks';
 import { CONFIG } from './config';
+import { ANIMEVERSE } from './services/animeverse';
 import { KeyHandler } from './navigation/key-handler';
 import { PlaylistService } from './services/playlist-service';
 import { EpgService } from './services/epg-service';
@@ -14,9 +15,6 @@ import {
   flushCacheWrites,
 } from './services/idb-cache';
 import { SetupClient } from './services/setup-client';
-import { SearchIndexPrewarmer } from './services/search-index-store';
-import { CATALOG_STORE, EPG_STORE } from './services/idb-schema';
-import type { SearchPrewarmSource } from './workers/tasks';
 import { setServicePort } from './services/service-http';
 import { isLunaAvailable, lunaRequest, type LunaRequestHandle } from './services/luna';
 import { ChannelList } from './components/channel-list';
@@ -113,7 +111,6 @@ class App {
   private epgChannelReloadTimer: ReturnType<typeof setTimeout> | null = null;
   // Bumped to abandon a startup guide restore still waiting for the first paint.
   private epgStartGeneration = 0;
-  private readonly searchPrewarm = new SearchIndexPrewarmer(() => this.searchPrewarmSources());
 
   async init(): Promise<void> {
     const done = log.time('init');
@@ -125,9 +122,8 @@ class App {
     ParentalControlService.setChallengeHandler(request =>
       this.parentalPinPrompt.showChallenge(request));
     StorageService.setWriteFailureHandler(() => showToast(t('app.saveFailed')));
-    this.searchPrewarm.watchSourceWrites();
     initLocale(StorageService.getLocalePreference());
-    applyAnimationMode(StorageService.getAnimationMode());
+    applyAnimationMode('essential');
     initTheme();
     this.views = {
       channels: $('#view-channels')!,
@@ -229,6 +225,7 @@ class App {
 
     this.player.init($('#video-player') as HTMLVideoElement);
     this.livePreview = new LivePreview($('#live-preview')!, {
+      enabled: false,
       channelView: this.views.channels,
       player: this.player,
       channelList: this.channelList,
@@ -376,7 +373,6 @@ class App {
         return this.openHistoryDropdown() && this.historyDropdown.focusFirst();
       },
       onSearchClose: () => this.handleSearchClose(),
-      onSelectAccount: (id) => this.selectXtreamAccount(id),
       onAccountMenuOpen: () => this.historyDropdown.close('account-menu'),
       onAccountMenuClose: (reason, hit) => {
         // A click into the content dismissed the menu; that click's select
@@ -909,12 +905,7 @@ class App {
       }
       this.scheduleEpgRefresh(true);
 
-      const playlists = StorageService.getPlaylists();
-      const xtreamAccounts = playlists
-        .filter((playlist) =>
-          playlist.source === 'xtream' && playlist.xtream && isSourceEnabled(playlist));
-      this.tabBar.setSections(xtreamAccounts.length > 0);
-      this.tabBar.setAccounts(xtreamAccounts, this.activeXtreamAccount()?.id ?? '');
+      this.updateCatalogTabs();
       this.channelList.render();
       this.sidebar.refresh();
       this.livePreview?.refresh();
@@ -952,15 +943,14 @@ class App {
       const playlists = StorageService.getPlaylists();
       log.info('Configured playlists:', playlists.length);
       if (!playlists.length) {
-        log.info('No playlists configured — opening settings');
-        // Clear in-memory state so the channel list does not show stale
-        // channels if the user navigates back from settings (e.g. with BACK).
         PlaylistService.reset();
         EpgService.reset();
-        // No account at all: drop Movies/Series (Xtream-only) and any stale
-        // account avatars so the docked tab bar shows Live/Settings/Search only.
-        this.tabBar.setSections(false);
-        this.tabBar.setAccounts([], '');
+        this.updateCatalogTabs();
+        if (StorageService.getAnimeVerse()) {
+          this.switchSection('series');
+          return;
+        }
+        log.info('No playlists configured — opening settings');
         this.channelList.render();
         this.settings.render();
         this.showView('settings');
@@ -968,12 +958,7 @@ class App {
         return;
       }
 
-      const dockTabs = (): void => {
-        const enabled = StorageService.getPlaylists().filter(isSourceEnabled);
-        const xtreamAccounts = enabled.filter((p) => p.source === 'xtream' && p.xtream);
-        this.tabBar.setSections(enabled.some((p) => p.source === 'xtream'));
-        this.tabBar.setAccounts(xtreamAccounts, this.activeXtreamAccount()?.id ?? '');
-      };
+      const dockTabs = (): void => this.updateCatalogTabs();
       // Live shows at once and the keys work throughout: its list fills in
       // as channels arrive, with the progress along the tab bar.
       let loadFraction = 0;
@@ -1104,7 +1089,6 @@ class App {
         );
       }
       this.schedulePlaylistRefresh(true);
-      this.searchPrewarm.schedule('startup');
       // The progress ends only once Live has all it shows.
       this.tabBar.endLoadProgress();
     } catch (err) {
@@ -1212,7 +1196,7 @@ class App {
     applyTheme(StorageService.getTheme());
     applyOverlayStyle(StorageService.getOverlayStyle());
     applyTextSize(StorageService.getTextSize());
-    applyAnimationMode(StorageService.getAnimationMode());
+    applyAnimationMode('essential');
     this.player.closeSubtitleSearch(); // never let the subtitle overlay linger across a view change
     this.player.closeSubtitleOffset(); // never let the subtitle-sync overlay linger across a view change
     this.epgGrid.dismissPrompt(); // never let the catch-up prompt linger across a view change
@@ -1289,7 +1273,7 @@ class App {
     }
     if (section === 'series') {
       this.showView('series');
-      const seriesAccount = this.activeXtreamAccount();
+      const seriesAccount = this.activeSeriesAccount();
       if (seriesAccount) {
         this.series.open(seriesAccount)
           .catch((err) => log.error(
@@ -1370,7 +1354,7 @@ class App {
     // hidden; the guide repaints only what changed.
     if (rv === 'epg') this.epgGrid.render();
     if (reopen) this[reopen].leaveDeepLink();
-    const account = this.activeXtreamAccount();
+    const account = catalog === 'series' ? this.activeSeriesAccount() : this.activeXtreamAccount();
     log.debug(
       'Search left; view restored',
       'event=search.view.restored',
@@ -1421,8 +1405,6 @@ class App {
     this.livePreview.refresh();
     this.player.refreshOsd();
     void this.search.refreshPrograms();
-    this.searchPrewarm.schedule('epg');
-    ProgramGenres.schedule();
   }
 
   private openReminderManager(origin: 'settings' | 'epg'): void {
@@ -1509,48 +1491,24 @@ class App {
     this.channelList.render();
   }
 
-  // Sources the next Search open will read; an open Search stores its own.
-  private searchPrewarmSources(): SearchPrewarmSource[] {
-    const current = this.viewStack[this.viewStack.length - 1];
-    if (current === 'search' || this.tabBar.searchOpen) return [];
-    const sources: SearchPrewarmSource[] = [];
-    const playlist = PlaylistService.getChannelCacheSource()?.record;
-    if (playlist) sources.push({ ...playlist });
-    for (const record of EpgService.getProgrammeCacheRecords()) {
-      sources.push({ store: EPG_STORE, key: record.url, timestamp: record.timestamp });
-    }
-    const account = this.activeXtreamAccount();
-    if (account) {
-      sources.push(
-        { store: CATALOG_STORE, key: `${account.id}|vod_all` },
-        { store: CATALOG_STORE, key: `${account.id}|series_all` },
-      );
-    }
-    return sources;
+  private xtreamAccounts(): PlaylistEntry[] {
+    return StorageService.getPlaylists()
+      .filter((p) => p.source === 'xtream' && p.xtream && isSourceEnabled(p));
   }
 
   private activeXtreamAccount(): PlaylistEntry | null {
-    const accounts = StorageService.getPlaylists()
-      .filter((p) => p.source === 'xtream' && p.xtream && isSourceEnabled(p));
+    const accounts = this.xtreamAccounts();
     const selId = StorageService.getSelectedXtreamAccountId();
     return accounts.find((a) => a.id === selId) ?? accounts[0] ?? null;
   }
 
-  // A different Xtream account was picked in the avatar dropdown: persist it and
-  // reload whichever account-scoped section is showing. Live/Settings just store.
-  private selectXtreamAccount(id: string): void {
-    StorageService.setSelectedXtreamAccountId(id);
-    ParentalControlService.lock('account-switched');
-    const account = this.activeXtreamAccount();
-    if (!account) return;
-    log.info('Xtream account switched to', account.name);
-    this.searchPrewarm.schedule('account');
-    this.tabBar.setAccounts(
-      StorageService.getPlaylists()
-        .filter((p) => p.source === 'xtream' && p.xtream && isSourceEnabled(p)),
-      account.id,
-    );
-    this.reopenAccountSection(account);
+  private activeSeriesAccount(): PlaylistEntry {
+    return ANIMEVERSE;
+  }
+
+  private updateCatalogTabs(): void {
+    this.tabBar.setSections(false, true);
+    this.tabBar.setAccounts([], '');
   }
 
   private reopenAccountSection(account: PlaylistEntry): void {
@@ -1564,7 +1522,7 @@ class App {
           err,
         ));
     } else if (current === 'series') {
-      this.series.open(account)
+      this.series.open(this.activeSeriesAccount() ?? account)
         .catch((err) => log.error(
           'Series reopen failed',
           'event=xtream.view.open.failed',
@@ -1604,7 +1562,7 @@ class App {
       if (concealmentChanged) void this.search.refreshConcealment();
       else this.search.refreshLocks();
     }
-    const account = this.activeXtreamAccount();
+    const account = current === 'series' ? this.activeSeriesAccount() : this.activeXtreamAccount();
     if (account && (current === 'movies' || current === 'series')) {
       if (concealmentChanged) this.reopenAccountSection(account);
       else (current === 'movies' ? this.movies : this.series).refreshLocks();

@@ -158,7 +158,7 @@ export const TR_MESSAGES = {
   'catalog.playFromStart': 'Baştan oynat',
   'catalog.watchTrailer': 'Fragmanı izle',
   'catalog.trailerPromptTitle': "YouTube'da izlensin mi?",
-  'catalog.trailerPromptMessage': "Fragman YouTube uygulamasında oynatılır. Sonra geri dönmek için webOS IPTV Player'ı ana ekrandan yeniden açın.",
+  'catalog.trailerPromptMessage': "Fragman YouTube uygulamasında oynatılır. Sonra geri dönmek için Bankai'ı ana ekrandan yeniden açın.",
   'catalog.openYoutube': "YouTube'u aç",
   'catalog.trailerFailed': 'YouTube açılamadı.',
   'catalog.addWatchlist': 'İzleme Listesine Ekle',

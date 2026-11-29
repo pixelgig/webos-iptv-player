@@ -58,6 +58,8 @@ import { ChannelHealthService } from '../services/channel-health';
 import { createLogger } from '../utils/logger';
 import { t } from '../i18n';
 import { showToast } from './toast';
+import { ANIMEVERSE, resolveAnimeVerseEpisode } from '../services/animeverse';
+import { openZenkaiEpisode, zenkaiEmbedUrl } from '../services/zenkai';
 import { PlayerPipeline, type PipelineLoadOptions, type PipelineManifest } from './player-pipeline';
 import type { Rectangle } from './player-presentation';
 import {
@@ -158,6 +160,8 @@ export class Player {
   // A seek in an unbounded catch-up reloads the stream; a paused one stays paused.
   private catchupRestartPaused = false;
   private playbackGeneration = 0;
+  private animeVerseRequest: { controller: AbortController; onBack: () => void } | null = null;
+  private animeVerseRetried = false;
   private healthSuccessGeneration = -1;
   private healthStartedAt = 0;
   private liveHistoryGeneration = -1;
@@ -638,6 +642,12 @@ export class Player {
   suspend(): void {
     this.hidden = true;
     this.startupWatchdog.stop();
+    if (this.animeVerseRequest) {
+      const { onBack } = this.animeVerseRequest;
+      this.stop();
+      onBack();
+      return;
+    }
     // A pending skip waits for resume(); skipOrigin marks it.
     if (this.skipTimer) {
       clearTimeout(this.skipTimer);
@@ -1144,6 +1154,50 @@ export class Player {
   }
 
   private playVodResolved(v: VodPlayback): void {
+    this.animeVerseRequest?.controller.abort();
+    this.animeVerseRequest = null;
+    this.animeVerseRetried = false;
+    const embed = v.accountId === ANIMEVERSE.id ? zenkaiEmbedUrl(v.itemId) : null;
+    if (embed) {
+      this.stop();
+      v.onBack();
+      openZenkaiEpisode(embed, () => showToast(t('player.unableToPlay')));
+      return;
+    }
+    if (v.accountId === ANIMEVERSE.id) {
+      this.loadAnimeVerseVod(v);
+      return;
+    }
+    this.startVod(v);
+  }
+
+  private loadAnimeVerseVod(v: VodPlayback, previous = ''): void {
+    if (this.hidden) {
+      this.stop();
+      v.onBack();
+      return;
+    }
+    this.animeVerseRequest?.controller.abort();
+    const controller = new AbortController();
+    const request = { controller, onBack: v.onBack };
+    this.animeVerseRequest = request;
+    this.osd.updateMessage(t(previous ? 'player.reconnecting' : 'common.loading'), true);
+    const generation = this.playbackGeneration;
+    void resolveAnimeVerseEpisode(v.itemId, controller.signal, previous).then(url => {
+      if (this.animeVerseRequest !== request || generation !== this.playbackGeneration) return;
+      this.animeVerseRequest = null;
+      controller.abort();
+      this.startVod({ ...v, url });
+    }).catch(() => {
+      if (this.animeVerseRequest !== request || generation !== this.playbackGeneration) return;
+      this.vod = null;
+      this.stop();
+      showToast(t('player.unableToPlay'));
+      v.onBack();
+    });
+  }
+
+  private startVod(v: VodPlayback): void {
     this.saveChannelResume();
     this.clearSkipTimer();
     if (this.liveSessionActive) this.rememberLiveAudio();
@@ -1425,6 +1479,8 @@ export class Player {
   }
 
   stop(): void {
+    this.animeVerseRequest?.controller.abort();
+    this.animeVerseRequest = null;
     // Before the live-preview flag clears, which decides whether it may save.
     this.saveChannelResume();
     this.aspectSession++;
@@ -1787,6 +1843,13 @@ export class Player {
     this.cancelLiveHistoryTimer();
     if (this.vod) {
       const v = this.vod;
+      if (this.animeVerseRequest) return;
+      if (v.accountId === ANIMEVERSE.id && !this.animeVerseRetried) {
+        this.animeVerseRetried = true;
+        const resumeSecs = Math.max(v.resumeSecs, this.videoEl?.currentTime ?? 0);
+        this.loadAnimeVerseVod({ ...v, resumeSecs }, v.url);
+        return;
+      }
       this.vod = null;            // so stop() won't overwrite/wipe the resume point on error
       log.warn('VOD playback error', 'event=playback.vod.error',
         this.playbackLabel(), v.title);
@@ -2834,6 +2897,14 @@ export class Player {
   }
 
   handleAction(action: Action, event?: NumberEvent): void {
+    const pending = this.animeVerseRequest;
+    if (pending) {
+      if (action === 'back' || action === 'stop') {
+        this.stop();
+        pending.onBack();
+      }
+      return;
+    }
     // Any non-OK button means 5-way/button input, so a tracked cursor position
     // is stale — drop it so OK toggles the OSD rather than seeking.
     if (action !== 'select') this.osd.clearPointer();

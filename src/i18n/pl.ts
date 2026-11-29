@@ -170,7 +170,7 @@ export const PL_MESSAGES = {
   'catalog.playFromStart': 'Odtwórz od początku',
   'catalog.watchTrailer': 'Obejrzyj zwiastun',
   'catalog.trailerPromptTitle': 'Obejrzeć w YouTube?',
-  'catalog.trailerPromptMessage': 'Zwiastun zostanie odtworzony w aplikacji YouTube. Aby potem wrócić, ponownie otwórz webOS IPTV Player z ekranu głównego.',
+  'catalog.trailerPromptMessage': 'Zwiastun zostanie odtworzony w aplikacji YouTube. Aby potem wrócić, ponownie otwórz Bankai z ekranu głównego.',
   'catalog.openYoutube': 'Otwórz YouTube',
   'catalog.trailerFailed': 'Nie udało się otworzyć YouTube.',
   'catalog.addWatchlist': 'Dodaj do listy',

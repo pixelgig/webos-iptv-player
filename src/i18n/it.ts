@@ -160,7 +160,7 @@ export const IT_MESSAGES = {
   'catalog.playFromStart': 'Riproduci dall’inizio',
   'catalog.watchTrailer': 'Guarda il trailer',
   'catalog.trailerPromptTitle': 'Guardare su YouTube?',
-  'catalog.trailerPromptMessage': 'Il trailer viene riprodotto nell’app YouTube. Per tornare qui, riapri webOS IPTV Player dalla schermata Home.',
+  'catalog.trailerPromptMessage': 'Il trailer viene riprodotto nell’app YouTube. Per tornare qui, riapri Bankai dalla schermata Home.',
   'catalog.openYoutube': 'Apri YouTube',
   'catalog.trailerFailed': 'Impossibile aprire YouTube.',
   'catalog.addWatchlist': 'Aggiungi alla mia lista',

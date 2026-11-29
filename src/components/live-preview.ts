@@ -32,6 +32,7 @@ import { showToast } from './toast';
 type PreviewHostView = 'channels' | 'player' | string;
 
 export interface LivePreviewOptions {
+  enabled?: boolean;
   channelView: HTMLElement;
   player: Player;
   channelList: ChannelList;
@@ -115,8 +116,12 @@ export class LivePreview {
     return this.container.querySelector('.live-preview-slot');
   }
 
+  private enabled(): boolean {
+    return this.options.enabled !== false && StorageService.getLivePreview();
+  }
+
   hintState(): 'off' | 'ready' | 'active' {
-    if (!StorageService.getLivePreview()) return 'off';
+    if (!this.enabled()) return 'off';
     return this.options.player.getLivePlaybackSnapshot() ? 'active' : 'ready';
   }
 
@@ -132,7 +137,7 @@ export class LivePreview {
     scope: ChannelScope | null = null,
     mode: 'preview' | 'expand-current' | 'fullscreen' = 'preview',
   ): void {
-    if (!StorageService.getLivePreview() || catchup || mode === 'fullscreen') {
+    if (!this.enabled() || catchup || mode === 'fullscreen') {
       this.options.playFullscreen(index, catchup, scope);
       return;
     }
@@ -188,7 +193,7 @@ export class LivePreview {
   }
 
   returnFromFullscreen(restoreListFocus: boolean): boolean {
-    if (!StorageService.getLivePreview()
+    if (!this.enabled()
         || !this.options.player.getLivePlaybackSnapshot()) return false;
     this.options.player.enterLivePreview();
     this.options.showChannels(restoreListFocus);
@@ -209,7 +214,7 @@ export class LivePreview {
     const { player } = this.options;
     if (!player.isInLivePreview()) return true;
     const state = player.getLivePlaybackSnapshot();
-    if (!StorageService.getLivePreview()) return false;
+    if (!this.enabled()) return false;
     if (state && !this.isChannelAvailable(state.channel)) {
       showToast(t('preview.sourceUnavailable'));
       return false;
@@ -221,11 +226,11 @@ export class LivePreview {
     const { channelView, player } = this.options;
     const currentView = this.options.getCurrentView();
     const state = player.getLivePlaybackSnapshot();
-    if (state && player.isInLivePreview() && !StorageService.getLivePreview()) {
+    if (state && player.isInLivePreview() && !this.enabled()) {
       player.stop();
       return;
     }
-    const shouldShow = currentView === 'channels' && StorageService.getLivePreview() && !!state;
+    const shouldShow = currentView === 'channels' && this.enabled() && !!state;
     if (shouldShow && state && !this.isChannelAvailable(state.channel)) {
       player.stop();
       showToast(t('preview.sourceUnavailable'));
