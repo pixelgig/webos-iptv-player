@@ -1,10 +1,9 @@
 import type { Episode, SeriesCategory, SeriesInfo, SeriesItem } from '../types';
 import { fetchWithTimeout } from '../utils/fetch-helper';
 import { ANIMEVERSE } from './animeverse';
-import { isLunaAvailable, lunaRequest } from './luna';
 
 export const ZENKAI_NAME = 'Zenkai';
-const EMBED = 'https://zenkaii.pages.dev/embed';
+const ORIGIN = 'https://zenkaii.pages.dev';
 const GENRES = ['Action', 'Adventure', 'Fantasy', 'Comedy', 'Drama'];
 const QUERY = `query ($genre: String, $sort: [MediaSort], $status: MediaStatus) {
   Page(perPage: 18) {
@@ -107,21 +106,24 @@ export async function zenkaiSeriesInfo(item: SeriesItem, signal: AbortSignal): P
   };
 }
 
-export function zenkaiEmbedUrl(episodeId: string): string | null {
-  const identity = /^zenkai:([1-9]\d*)\/([1-9]\d*)$/.exec(episodeId);
-  if (!identity) return null;
-  const [, id, episode] = identity;
-  return `${EMBED}?id=${id}&ep=${episode}&server=megaplay&audio=${id === '195604' ? 'dub' : 'sub'}`;
+export function isZenkaiEpisode(episodeId: string): boolean {
+  return /^zenkai:[1-9]\d*\/[1-9]\d*$/.test(episodeId);
 }
 
-export function openZenkaiEpisode(url: string, onFailure: () => void): void {
-  if (!isLunaAvailable()) {
-    window.open(url, '_blank', 'noopener,noreferrer');
-    return;
+export async function resolveZenkaiEpisode(episodeId: string, signal: AbortSignal): Promise<string> {
+  if (!isZenkaiEpisode(episodeId)) throw new Error('Invalid Zenkai episode');
+  const [id, episode] = episodeId.slice('zenkai:'.length).split('/');
+  const response = await fetchWithTimeout(
+    `${ORIGIN}/api/stream?id=${id}&ep=${episode}&server=megaplay&audio=${id === '195604' ? 'dub' : 'sub'}`,
+    { signal, credentials: 'omit', cache: 'no-store', redirect: 'error' },
+    8000,
+  );
+  const result = await response.json() as { streamUrl?: unknown } | null;
+  if (typeof result?.streamUrl !== 'string' || !result.streamUrl.trim()) throw new Error('Missing Zenkai stream');
+  const url = new URL(result.streamUrl, ORIGIN);
+  if (url.protocol !== 'https:' || url.username || url.password
+    || !/\.(m3u8|mp4|mpd|mkv|webm)$/i.test(url.pathname)) {
+    throw new Error('Unsupported Zenkai stream');
   }
-  lunaRequest('luna://com.webos.applicationManager', {
-    method: 'launch',
-    parameters: { id: 'com.webos.app.browser', params: { target: url } },
-    onFailure,
-  });
+  return url.href;
 }

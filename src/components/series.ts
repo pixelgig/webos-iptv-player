@@ -7,6 +7,9 @@ import { loadSeriesCategories, loadSeries, loadSeriesInfo } from '../services/xt
 import { ANIMEVERSE, loadAnimeVerseInfo } from '../services/animeverse';
 import { ANIME_CATEGORIES, animeSeries, type AnimeSource } from '../services/anime-catalog';
 import { zenkaiSeriesInfo } from '../services/zenkai';
+import { gogoanimeSeriesInfo } from '../services/gogoanime';
+import { hianimeSeriesInfo } from '../services/hianime';
+import { animedexSeriesInfo } from '../services/animedex';
 import { dropdown } from './dropdown';
 import { xtreamEpisodeUrl, type XtreamCredentials } from '../utils/xtream-url';
 import { CatalogView, type CatalogHandlers, type CollectionKind, type CollectionEntry, type TranslationTarget } from './catalog-view';
@@ -96,14 +99,18 @@ export class Series extends CatalogView<SeriesCategory, SeriesItem> {
         { value: 'all', label: t('common.all') },
         { value: 'animeverse', label: 'AnimeVerse' },
         { value: 'zenkai', label: 'Zenkai' },
+        { value: 'gogoanime', label: 'Gogoanime' },
+        { value: 'hianime', label: 'HiAnime' },
+        { value: 'animedex', label: 'AnimeDex' },
       ], this.animeSource)}
     </div>`;
   }
 
   protected override selectBrowseOption(value: string): void {
-    if (!this.account || (value !== 'all' && value !== 'animeverse' && value !== 'zenkai')
+    if (!this.account || (value !== 'all' && value !== 'animeverse' && value !== 'zenkai'
+      && value !== 'gogoanime' && value !== 'hianime' && value !== 'animedex')
       || value === this.animeSource) return;
-    this.animeSource = value;
+    this.animeSource = value as AnimeSource;
     void this.open(this.account);
   }
   protected itemName(s: SeriesItem): string { return s.name; }
@@ -371,6 +378,9 @@ export class Series extends CatalogView<SeriesCategory, SeriesItem> {
     let info: SeriesInfo | null = null;
     try {
       if (series.seriesId.indexOf('zenkai:') === 0) info = await zenkaiSeriesInfo(series, signal);
+      else if (series.seriesId.indexOf('gogo:') === 0) info = await gogoanimeSeriesInfo(series, signal);
+      else if (series.seriesId.indexOf('hianime:') === 0) info = await hianimeSeriesInfo(series, signal);
+      else if (series.seriesId.indexOf('dex:') === 0) info = await animedexSeriesInfo(series, signal);
       else if (account.id === ANIMEVERSE.id) info = await loadAnimeVerseInfo(series.seriesId, signal);
       else info = await loadSeriesInfo(account, series.seriesId, signal);
     } catch (err) {

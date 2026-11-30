@@ -59,7 +59,10 @@ import { createLogger } from '../utils/logger';
 import { t } from '../i18n';
 import { showToast } from './toast';
 import { ANIMEVERSE, resolveAnimeVerseEpisode } from '../services/animeverse';
-import { openZenkaiEpisode, zenkaiEmbedUrl } from '../services/zenkai';
+import { isZenkaiEpisode, resolveZenkaiEpisode } from '../services/zenkai';
+import { isGogoanimeEpisode, resolveGogoanimeEpisode } from '../services/gogoanime';
+import { isHiAnimeEpisode, resolveHiAnimeEpisode } from '../services/hianime';
+import { isAnimeDexEpisode, resolveAnimeDexEpisode } from '../services/animedex';
 import { PlayerPipeline, type PipelineLoadOptions, type PipelineManifest } from './player-pipeline';
 import type { Rectangle } from './player-presentation';
 import {
@@ -160,7 +163,7 @@ export class Player {
   // A seek in an unbounded catch-up reloads the stream; a paused one stays paused.
   private catchupRestartPaused = false;
   private playbackGeneration = 0;
-  private animeVerseRequest: { controller: AbortController; onBack: () => void } | null = null;
+  private animePlaybackRequest: { controller: AbortController; onBack: () => void } | null = null;
   private animeVerseRetried = false;
   private healthSuccessGeneration = -1;
   private healthStartedAt = 0;
@@ -642,8 +645,8 @@ export class Player {
   suspend(): void {
     this.hidden = true;
     this.startupWatchdog.stop();
-    if (this.animeVerseRequest) {
-      const { onBack } = this.animeVerseRequest;
+    if (this.animePlaybackRequest) {
+      const { onBack } = this.animePlaybackRequest;
       this.stop();
       onBack();
       return;
@@ -1154,46 +1157,49 @@ export class Player {
   }
 
   private playVodResolved(v: VodPlayback): void {
-    this.animeVerseRequest?.controller.abort();
-    this.animeVerseRequest = null;
+    this.animePlaybackRequest?.controller.abort();
+    this.animePlaybackRequest = null;
     this.animeVerseRetried = false;
-    const embed = v.accountId === ANIMEVERSE.id ? zenkaiEmbedUrl(v.itemId) : null;
-    if (embed) {
-      this.stop();
-      v.onBack();
-      openZenkaiEpisode(embed, () => showToast(t('player.unableToPlay')));
-      return;
-    }
     if (v.accountId === ANIMEVERSE.id) {
-      this.loadAnimeVerseVod(v);
+      this.loadAnimeVod(v);
       return;
     }
     this.startVod(v);
   }
 
-  private loadAnimeVerseVod(v: VodPlayback, previous = ''): void {
+  private loadAnimeVod(v: VodPlayback, previous = ''): void {
     if (this.hidden) {
       this.stop();
       v.onBack();
       return;
     }
-    this.animeVerseRequest?.controller.abort();
+    this.animePlaybackRequest?.controller.abort();
     const controller = new AbortController();
     const request = { controller, onBack: v.onBack };
-    this.animeVerseRequest = request;
+    this.animePlaybackRequest = request;
     this.osd.updateMessage(t(previous ? 'player.reconnecting' : 'common.loading'), true);
     const generation = this.playbackGeneration;
-    void resolveAnimeVerseEpisode(v.itemId, controller.signal, previous).then(url => {
-      if (this.animeVerseRequest !== request || generation !== this.playbackGeneration) return;
-      this.animeVerseRequest = null;
+    const zenkai = isZenkaiEpisode(v.itemId);
+    const gogo = isGogoanimeEpisode(v.itemId);
+    const hianime = isHiAnimeEpisode(v.itemId);
+    const animedex = isAnimeDexEpisode(v.itemId);
+    const stream = zenkai ? resolveZenkaiEpisode(v.itemId, controller.signal)
+      : gogo ? resolveGogoanimeEpisode(v.itemId, controller.signal)
+      : hianime ? resolveHiAnimeEpisode(v.itemId, controller.signal)
+      : animedex ? resolveAnimeDexEpisode(v.itemId, controller.signal)
+      : resolveAnimeVerseEpisode(v.itemId, controller.signal, previous);
+    void stream.then(url => {
+      if (this.animePlaybackRequest !== request || generation !== this.playbackGeneration) return;
+      this.animePlaybackRequest = null;
       controller.abort();
       this.startVod({ ...v, url });
     }).catch(() => {
-      if (this.animeVerseRequest !== request || generation !== this.playbackGeneration) return;
+      if (this.animePlaybackRequest !== request || generation !== this.playbackGeneration) return;
       this.vod = null;
       this.stop();
-      showToast(t('player.unableToPlay'));
       v.onBack();
+      const providerName = zenkai ? 'Zenkai' : gogo ? 'Gogoanime' : hianime ? 'HiAnime' : animedex ? 'AnimeDex' : '';
+      showToast(providerName ? `${providerName} · ` + t('preview.sourceUnavailable') : t('player.unableToPlay'));
     });
   }
 
@@ -1479,8 +1485,8 @@ export class Player {
   }
 
   stop(): void {
-    this.animeVerseRequest?.controller.abort();
-    this.animeVerseRequest = null;
+    this.animePlaybackRequest?.controller.abort();
+    this.animePlaybackRequest = null;
     // Before the live-preview flag clears, which decides whether it may save.
     this.saveChannelResume();
     this.aspectSession++;
@@ -1843,11 +1849,12 @@ export class Player {
     this.cancelLiveHistoryTimer();
     if (this.vod) {
       const v = this.vod;
-      if (this.animeVerseRequest) return;
-      if (v.accountId === ANIMEVERSE.id && !this.animeVerseRetried) {
+      if (this.animePlaybackRequest) return;
+      const isAltAnime = isZenkaiEpisode(v.itemId) || isGogoanimeEpisode(v.itemId) || isHiAnimeEpisode(v.itemId) || isAnimeDexEpisode(v.itemId);
+        if (v.accountId === ANIMEVERSE.id && !this.animeVerseRetried && !isAltAnime) {
         this.animeVerseRetried = true;
         const resumeSecs = Math.max(v.resumeSecs, this.videoEl?.currentTime ?? 0);
-        this.loadAnimeVerseVod({ ...v, resumeSecs }, v.url);
+        this.loadAnimeVod({ ...v, resumeSecs }, v.url);
         return;
       }
       this.vod = null;            // so stop() won't overwrite/wipe the resume point on error
@@ -2897,7 +2904,7 @@ export class Player {
   }
 
   handleAction(action: Action, event?: NumberEvent): void {
-    const pending = this.animeVerseRequest;
+    const pending = this.animePlaybackRequest;
     if (pending) {
       if (action === 'back' || action === 'stop') {
         this.stop();
