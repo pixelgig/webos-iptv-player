@@ -63,6 +63,7 @@ import { isZenkaiEpisode, resolveZenkaiEpisode } from '../services/zenkai';
 import { isGogoanimeEpisode, resolveGogoanimeEpisode } from '../services/gogoanime';
 import { isHiAnimeEpisode, resolveHiAnimeEpisode } from '../services/hianime';
 import { isAnimeDexEpisode, resolveAnimeDexEpisode } from '../services/animedex';
+import { animeArchiveUrl } from '../services/anime-archive';
 import { PlayerPipeline, type PipelineLoadOptions, type PipelineManifest } from './player-pipeline';
 import type { Rectangle } from './player-presentation';
 import {
@@ -1161,7 +1162,9 @@ export class Player {
     this.animePlaybackRequest = null;
     this.animeVerseRetried = false;
     if (v.accountId === ANIMEVERSE.id) {
-      this.loadAnimeVod(v);
+      const url = animeArchiveUrl(v.itemId);
+      if (url) this.startVod({ ...v, url });
+      else this.loadAnimeVod(v);
       return;
     }
     this.startVod(v);
@@ -1850,8 +1853,9 @@ export class Player {
     if (this.vod) {
       const v = this.vod;
       if (this.animePlaybackRequest) return;
-      const isAltAnime = isZenkaiEpisode(v.itemId) || isGogoanimeEpisode(v.itemId) || isHiAnimeEpisode(v.itemId) || isAnimeDexEpisode(v.itemId);
-        if (v.accountId === ANIMEVERSE.id && !this.animeVerseRetried && !isAltAnime) {
+      const isAltAnime = isZenkaiEpisode(v.itemId) || isGogoanimeEpisode(v.itemId)
+        || isHiAnimeEpisode(v.itemId) || isAnimeDexEpisode(v.itemId) || !!animeArchiveUrl(v.itemId);
+      if (v.accountId === ANIMEVERSE.id && !this.animeVerseRetried && !isAltAnime) {
         this.animeVerseRetried = true;
         const resumeSecs = Math.max(v.resumeSecs, this.videoEl?.currentTime ?? 0);
         this.loadAnimeVod({ ...v, resumeSecs }, v.url);

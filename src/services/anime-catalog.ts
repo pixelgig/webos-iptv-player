@@ -4,8 +4,9 @@ import { loadZenkaiSeries, zenkaiCategories } from './zenkai';
 import { gogoanimeCategories, loadGogoanimeSeries } from './gogoanime';
 import { hianimeCategories, loadHiAnimeSeries } from './hianime';
 import { animedexCategories, loadAnimeDexSeries } from './animedex';
+import { animeArchiveSeries } from './anime-archive';
 
-export type AnimeSource = 'all' | 'animeverse' | 'zenkai' | 'gogoanime' | 'hianime' | 'animedex';
+export type AnimeSource = 'all' | 'animeverse' | 'zenkai' | 'gogoanime' | 'hianime' | 'animedex' | 'archive';
 
 export const ANIME_CATEGORIES: SeriesCategory[] = [
   { id: 'anime:latest', name: 'Latest' },
@@ -37,6 +38,7 @@ export async function animeSeries(
   source: AnimeSource = 'all',
 ): Promise<SeriesItem[]> {
   const category = categoryId.replace(/^anime:/, '');
+  if (source === 'archive') return category === 'all' ? animeArchiveSeries(categoryId) : [];
   const verseCategory = ['latest', 'popular', 'completed', 'suggestion', 'all'].includes(category);
 
   const fetchers: Promise<SeriesItem[]>[] = [];
@@ -89,6 +91,10 @@ export async function animeSeries(
         return [];
       }),
     );
+  }
+
+  if (source === 'all' && category === 'all') {
+    fetchers.push(Promise.resolve(animeArchiveSeries(categoryId)));
   }
 
   const results = await Promise.all(fetchers);

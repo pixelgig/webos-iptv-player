@@ -5,6 +5,7 @@ import { loadZenkaiSeries } from './zenkai';
 import { loadGogoanimeSeries } from './gogoanime';
 import { loadHiAnimeSeries } from './hianime';
 import { loadAnimeDexSeries } from './animedex';
+import { animeArchiveInfo, animeArchiveUrl } from './anime-archive';
 
 vi.mock('./animeverse', () => ({
   ANIMEVERSE: { id: 'bankai-animeverse', name: 'AnimeVerse', url: '' },
@@ -53,8 +54,29 @@ it('fetches and aggregates items from all sources and deduplicates by normalized
 
   const signal = new AbortController().signal;
   const items = await animeSeries('anime:all', signal, 'all');
-  expect(items.length).toBe(3);
-  expect(items.map(i => i.name)).toEqual(['Naruto', 'One Piece', 'Bleach']);
+  expect(items.slice(0, 3).map(i => i.name)).toEqual(['Naruto', 'One Piece', 'Bleach']);
+  expect(items.slice(3).map(i => i.seriesId)).toEqual(
+    (await animeSeries('anime:all', signal, 'archive')).map(i => i.seriesId),
+  );
+});
+
+it('lists playable archive shorts without calling another provider', async () => {
+  vi.clearAllMocks();
+  const signal = new AbortController().signal;
+  expect(await animeSeries('anime:latest', signal, 'archive')).toEqual([]);
+  const titles = await animeSeries('anime:all', signal, 'archive');
+  expect(titles).toHaveLength(2);
+  expect(loadAnimeVerseSeries).not.toHaveBeenCalled();
+  expect(loadZenkaiSeries).not.toHaveBeenCalled();
+  expect(loadGogoanimeSeries).not.toHaveBeenCalled();
+  expect(loadHiAnimeSeries).not.toHaveBeenCalled();
+  expect(loadAnimeDexSeries).not.toHaveBeenCalled();
+  for (const title of titles) {
+    const episode = animeArchiveInfo(title.seriesId)?.episodesBySeason[1]?.[0];
+    expect(episode?.id).toBe(title.seriesId);
+    expect(animeArchiveUrl(title.seriesId)).toMatch(/^https:.*\.mp4$/);
+  }
+  expect(animeArchiveUrl('archive:unknown')).toBeUndefined();
 });
 
 it('filters by selected individual source', async () => {
