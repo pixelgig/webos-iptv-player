@@ -1824,6 +1824,10 @@ class App {
         this.search.handleAction(action);
         break;
       case 'player':
+        if (this.player.isYouTubeAnimePlaying()) {
+          this.player.handleAction(action, event);
+          break;
+        }
         if (this.player.isVod()) {
           // An open VOD menu captures D-pad nav; Left or Right closes it. Right
           // opens it unless the player can seek; with the OSD up (kept up while

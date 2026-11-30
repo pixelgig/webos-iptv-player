@@ -59,11 +59,7 @@ import { createLogger } from '../utils/logger';
 import { t } from '../i18n';
 import { showToast } from './toast';
 import { ANIMEVERSE, resolveAnimeVerseEpisode } from '../services/animeverse';
-import { isZenkaiEpisode, resolveZenkaiEpisode } from '../services/zenkai';
-import { isGogoanimeEpisode, resolveGogoanimeEpisode } from '../services/gogoanime';
-import { isHiAnimeEpisode, resolveHiAnimeEpisode } from '../services/hianime';
-import { isAnimeDexEpisode, resolveAnimeDexEpisode } from '../services/animedex';
-import { animeArchiveUrl } from '../services/anime-archive';
+import { isZenkaiEpisode, resolveWorkerAnimeStream, workerSourceLabel } from '../services/zenkai';
 import { PlayerPipeline, type PipelineLoadOptions, type PipelineManifest } from './player-pipeline';
 import type { Rectangle } from './player-presentation';
 import {
@@ -165,6 +161,7 @@ export class Player {
   private catchupRestartPaused = false;
   private playbackGeneration = 0;
   private animePlaybackRequest: { controller: AbortController; onBack: () => void } | null = null;
+  private youtubePlayback: { root: HTMLElement; frame: HTMLIFrameElement; onBack: () => void } | null = null;
   private animeVerseRetried = false;
   private healthSuccessGeneration = -1;
   private healthStartedAt = 0;
@@ -646,8 +643,9 @@ export class Player {
   suspend(): void {
     this.hidden = true;
     this.startupWatchdog.stop();
-    if (this.animePlaybackRequest) {
-      const { onBack } = this.animePlaybackRequest;
+    const anime = this.youtubePlayback ?? this.animePlaybackRequest;
+    if (anime) {
+      const { onBack } = anime;
       this.stop();
       onBack();
       return;
@@ -1113,6 +1111,7 @@ export class Player {
   }
 
   isVod(): boolean { return this.vod !== null; }
+  isYouTubeAnimePlaying(): boolean { return this.youtubePlayback !== null; }
 
   // Right opens the VOD menu unless it can seek (OSD up with a usable
   // duration), or the subtitle search overlay or up-next countdown owns the key.
@@ -1162,9 +1161,7 @@ export class Player {
     this.animePlaybackRequest = null;
     this.animeVerseRetried = false;
     if (v.accountId === ANIMEVERSE.id) {
-      const url = animeArchiveUrl(v.itemId);
-      if (url) this.startVod({ ...v, url });
-      else this.loadAnimeVod(v);
+      this.loadAnimeVod(v);
       return;
     }
     this.startVod(v);
@@ -1182,27 +1179,24 @@ export class Player {
     this.animePlaybackRequest = request;
     this.osd.updateMessage(t(previous ? 'player.reconnecting' : 'common.loading'), true);
     const generation = this.playbackGeneration;
-    const zenkai = isZenkaiEpisode(v.itemId);
-    const gogo = isGogoanimeEpisode(v.itemId);
-    const hianime = isHiAnimeEpisode(v.itemId);
-    const animedex = isAnimeDexEpisode(v.itemId);
-    const stream = zenkai ? resolveZenkaiEpisode(v.itemId, controller.signal)
-      : gogo ? resolveGogoanimeEpisode(v.itemId, controller.signal)
-      : hianime ? resolveHiAnimeEpisode(v.itemId, controller.signal)
-      : animedex ? resolveAnimeDexEpisode(v.itemId, controller.signal)
-      : resolveAnimeVerseEpisode(v.itemId, controller.signal, previous);
-    void stream.then(url => {
+    const workerAnime = isZenkaiEpisode(v.itemId);
+    const stream = workerAnime
+      ? resolveWorkerAnimeStream(v.itemId, controller.signal, v.watchlistOwner?.name || v.title)
+      : resolveAnimeVerseEpisode(v.itemId, controller.signal, previous).then(url => ({
+        url,
+        subtitles: v.subtitles,
+      }));
+    void stream.then(({ url, subtitles }) => {
       if (this.animePlaybackRequest !== request || generation !== this.playbackGeneration) return;
       this.animePlaybackRequest = null;
       controller.abort();
-      this.startVod({ ...v, url });
+      this.startVod({ ...v, url, subtitles: v.subtitles.length ? v.subtitles : subtitles });
     }).catch(() => {
       if (this.animePlaybackRequest !== request || generation !== this.playbackGeneration) return;
       this.vod = null;
       this.stop();
       v.onBack();
-      const providerName = zenkai ? 'Zenkai' : gogo ? 'Gogoanime' : hianime ? 'HiAnime' : animedex ? 'AnimeDex' : '';
-      showToast(providerName ? `${providerName} · ` + t('preview.sourceUnavailable') : t('player.unableToPlay'));
+      showToast(workerAnime ? workerSourceLabel(v.itemId) + ' · ' + t('preview.sourceUnavailable') : t('player.unableToPlay'));
     });
   }
 
@@ -1488,6 +1482,12 @@ export class Player {
   }
 
   stop(): void {
+    if (this.youtubePlayback) {
+      const { root, frame } = this.youtubePlayback;
+      this.youtubePlayback = null;
+      frame.remove();
+      hide(root);
+    }
     this.animePlaybackRequest?.controller.abort();
     this.animePlaybackRequest = null;
     // Before the live-preview flag clears, which decides whether it may save.
@@ -1853,9 +1853,7 @@ export class Player {
     if (this.vod) {
       const v = this.vod;
       if (this.animePlaybackRequest) return;
-      const isAltAnime = isZenkaiEpisode(v.itemId) || isGogoanimeEpisode(v.itemId)
-        || isHiAnimeEpisode(v.itemId) || isAnimeDexEpisode(v.itemId) || !!animeArchiveUrl(v.itemId);
-      if (v.accountId === ANIMEVERSE.id && !this.animeVerseRetried && !isAltAnime) {
+      if (v.accountId === ANIMEVERSE.id && !this.animeVerseRetried && !isZenkaiEpisode(v.itemId)) {
         this.animeVerseRetried = true;
         const resumeSecs = Math.max(v.resumeSecs, this.videoEl?.currentTime ?? 0);
         this.loadAnimeVod({ ...v, resumeSecs }, v.url);
@@ -2908,6 +2906,14 @@ export class Player {
   }
 
   handleAction(action: Action, event?: NumberEvent): void {
+    if (this.youtubePlayback) {
+      if (action === 'back' || action === 'stop') {
+        const { onBack } = this.youtubePlayback;
+        this.stop();
+        onBack();
+      }
+      return;
+    }
     const pending = this.animePlaybackRequest;
     if (pending) {
       if (action === 'back' || action === 'stop') {

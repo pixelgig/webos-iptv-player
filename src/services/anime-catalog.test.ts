@@ -2,10 +2,6 @@ import { expect, it, vi } from 'vitest';
 import { animeSeries, ANIME_CATEGORIES } from './anime-catalog';
 import { loadAnimeVerseSeries } from './animeverse';
 import { loadZenkaiSeries } from './zenkai';
-import { loadGogoanimeSeries } from './gogoanime';
-import { loadHiAnimeSeries } from './hianime';
-import { loadAnimeDexSeries } from './animedex';
-import { animeArchiveInfo, animeArchiveUrl } from './anime-archive';
 
 vi.mock('./animeverse', () => ({
   ANIMEVERSE: { id: 'bankai-animeverse', name: 'AnimeVerse', url: '' },
@@ -13,19 +9,7 @@ vi.mock('./animeverse', () => ({
 }));
 vi.mock('./zenkai', () => ({
   loadZenkaiSeries: vi.fn(),
-  zenkaiCategories: () => [{ id: 'zenkai:Action', name: 'Zenkai · Action' }],
-}));
-vi.mock('./gogoanime', () => ({
-  loadGogoanimeSeries: vi.fn(),
-  gogoanimeCategories: () => [{ id: 'gogo:Action', name: 'Gogoanime · Action' }],
-}));
-vi.mock('./hianime', () => ({
-  loadHiAnimeSeries: vi.fn(),
-  hianimeCategories: () => [{ id: 'hianime:Action', name: 'HiAnime · Action' }],
-}));
-vi.mock('./animedex', () => ({
-  loadAnimeDexSeries: vi.fn(),
-  animedexCategories: () => [{ id: 'dex:Action', name: 'AnimeDex · Action' }],
+  zenkaiCategories: () => [{ id: 'bankai:Action', name: 'Bankai · Action' }],
 }));
 
 it('contains categories for combined catalog without duplicates', () => {
@@ -35,56 +19,42 @@ it('contains categories for combined catalog without duplicates', () => {
   expect(ids).toContain('anime:Action');
 });
 
-it('fetches and aggregates items from all sources and deduplicates by normalized title', async () => {
+it('defaults to Bankai, prefers AnimeVerse direct playback, and fills missing artwork from Bankai metadata', async () => {
   vi.mocked(loadAnimeVerseSeries).mockResolvedValueOnce([
     { accountId: 'bankai-animeverse', categoryId: 'bankai-animeverse:all', seriesId: 'naruto', name: 'Naruto', poster: '', rating: '' },
   ]);
   vi.mocked(loadZenkaiSeries).mockResolvedValueOnce([
-    { accountId: 'bankai-animeverse', categoryId: 'zenkai:all', seriesId: 'zenkai:1', name: 'Naruto', poster: '', rating: '' },
-  ]);
-  vi.mocked(loadGogoanimeSeries).mockResolvedValueOnce([
-    { accountId: 'bankai-animeverse', categoryId: 'gogo:all', seriesId: 'gogo:naruto', name: 'Naruto', poster: '', rating: '' },
-  ]);
-  vi.mocked(loadHiAnimeSeries).mockResolvedValueOnce([
-    { accountId: 'bankai-animeverse', categoryId: 'hianime:all', seriesId: 'hianime:op', name: 'One Piece', poster: '', rating: '' },
-  ]);
-  vi.mocked(loadAnimeDexSeries).mockResolvedValueOnce([
-    { accountId: 'bankai-animeverse', categoryId: 'dex:all', seriesId: 'dex:bleach', name: 'Bleach', poster: '', rating: '' },
+    {
+      accountId: 'bankai-animeverse', categoryId: 'bankai:all', seriesId: 'bankai:1',
+      name: 'Naruto', poster: 'https://cdn.example/naruto.jpg', backdrop: 'https://cdn.example/naruto-bg.jpg',
+      genre: 'Action', rating: '8.2', year: 2002,
+    },
+    {
+      accountId: 'bankai-animeverse', categoryId: 'bankai:all', seriesId: 'bankai:195604',
+      name: 'Black Clover Season 2', poster: 'https://cdn.example/bc2.jpg', rating: '8.5',
+    },
   ]);
 
   const signal = new AbortController().signal;
-  const items = await animeSeries('anime:all', signal, 'all');
-  expect(items.slice(0, 3).map(i => i.name)).toEqual(['Naruto', 'One Piece', 'Bleach']);
-  expect(items.slice(3).map(i => i.seriesId)).toEqual(
-    (await animeSeries('anime:all', signal, 'archive')).map(i => i.seriesId),
-  );
+  const items = await animeSeries('anime:all', signal);
+  expect(loadZenkaiSeries).toHaveBeenLastCalledWith('all', signal, 'bankai');
+  expect(items.map(i => i.seriesId)).toEqual(['naruto', 'bankai:195604']);
+  expect(items[0]).toMatchObject({
+    poster: 'https://cdn.example/naruto.jpg',
+    backdrop: 'https://cdn.example/naruto-bg.jpg',
+    genre: 'Action',
+    rating: '8.2',
+    year: 2002,
+  });
 });
 
-it('lists playable archive shorts without calling another provider', async () => {
-  vi.clearAllMocks();
+it('filters by AnimeVerse when selected individually', async () => {
+  vi.mocked(loadZenkaiSeries).mockClear();
+  vi.mocked(loadAnimeVerseSeries).mockResolvedValueOnce([
+    { accountId: 'bankai-animeverse', categoryId: 'bankai-animeverse:latest', seriesId: 'naruto', name: 'Naruto', poster: 'https://cdn.example/n.jpg', rating: '' },
+  ]);
   const signal = new AbortController().signal;
-  expect(await animeSeries('anime:latest', signal, 'archive')).toEqual([]);
-  const titles = await animeSeries('anime:all', signal, 'archive');
-  expect(titles).toHaveLength(2);
-  expect(loadAnimeVerseSeries).not.toHaveBeenCalled();
+  const verseItems = await animeSeries('anime:latest', signal, 'animeverse');
+  expect(verseItems.map(i => i.seriesId)).toEqual(['naruto']);
   expect(loadZenkaiSeries).not.toHaveBeenCalled();
-  expect(loadGogoanimeSeries).not.toHaveBeenCalled();
-  expect(loadHiAnimeSeries).not.toHaveBeenCalled();
-  expect(loadAnimeDexSeries).not.toHaveBeenCalled();
-  for (const title of titles) {
-    const episode = animeArchiveInfo(title.seriesId)?.episodesBySeason[1]?.[0];
-    expect(episode?.id).toBe(title.seriesId);
-    expect(animeArchiveUrl(title.seriesId)).toMatch(/^https:.*\.mp4$/);
-  }
-  expect(animeArchiveUrl('archive:unknown')).toBeUndefined();
-});
-
-it('filters by selected individual source', async () => {
-  vi.mocked(loadGogoanimeSeries).mockResolvedValueOnce([
-    { accountId: 'bankai-animeverse', categoryId: 'gogo:Action', seriesId: 'gogo:naruto', name: 'Naruto', poster: '', rating: '' },
-  ]);
-  const signal = new AbortController().signal;
-  const items = await animeSeries('anime:Action', signal, 'gogoanime');
-  expect(items.length).toBe(1);
-  expect(items[0].seriesId).toBe('gogo:naruto');
 });

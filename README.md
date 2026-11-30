@@ -23,11 +23,8 @@ Download [Bankai.ipk](releases/Bankai.ipk). Enable Developer Mode on the TV, con
 ## Watch
 
 - **Live** plays channels from the M3U URL you add under **Settings → Sources**.
-- **Series** lists anime by category. Use **Sources** beside **All Categories** to browse all providers or choose AnimeVerse, Zenkai, Gogoanime, HiAnime, AnimeDex, or Internet Archive.
-- **Internet Archive** offers two classic Japanese anime shorts in **All Anime**. Both MP4 files returned video data without a login and use Bankai’s built-in player. [The Dull Sword](https://archive.org/details/kouichi-junichi-namakura-gatana-1917-4-minute-restored-version) · [Tarō’s Train](https://archive.org/details/taro-san-no-kisha-1929)
-- **AnimeVerse** returned direct MP4 data for *Black Clover*, season 2 episode 1, from one of its servers during verification. Playback on LG webOS still needs testing.
-- **Gogoanime** and **HiAnime** currently use the public Consumet API. Both catalog endpoints returned HTTP 451 from the verification connection. The **AnimeDex** deployment returned HTTP 402 with `DEPLOYMENT_DISABLED`.
-- **Zenkai** returned HTTP 401 from its stream API. Bankai returns to the episode list when a playback source requires verification or returns an unsupported response.
+- **Series** lists anime by category. Use **Sources** beside **All Categories** to choose a provider.
+- **Bankai** is the default anime source: it uses **AnimeVerse** direct playback first (saving Cloudflare Worker quota) and resolves all remaining titles via `bankai-anime.bankai-tv.workers.dev` (`MegaPlay`, `Vidstream`, `FlixCloud`, and `ACDN` backend servers) with AniList/Jikan artwork and About metadata. **AnimeVerse** is also selectable individually in **Series → Sources**. If a stream is unavailable, Bankai shows an unavailable message and returns to the episode list.
 
 Playback depends on the selected source and TV. Bankai does not bundle an IPTV playlist.
 
